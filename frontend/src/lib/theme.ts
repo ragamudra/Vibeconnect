@@ -11,6 +11,7 @@ export const STATUS_LABEL: Record<string, string> = {
 };
 
 export const KIND_LABEL: Record<string, string> = {
-  documented_fact: "Documented fact", reported_claim: "Reported claim", ai_interpretation: "AI interpretation",
+  documented_fact: "Documented fact", reported_claim: "Reported claim", source_excerpt: "Source excerpt",
+  ai_interpretation: "AI interpretation",
   prediction: "Prediction", notice: "Note",
 };

@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import type { Claim, Graph } from "../lib/types";
 import { StatusBadge, TypeChip } from "../components/Badges";
+import ResearchPanel from "../components/ResearchPanel";
 import { usePerson } from "./PersonLayout";
 
 const GROUPS: { title: string; types: string[] }[] = [
   { title: "Career & ventures", types: ["WORKED_AT", "FOUNDED", "CO_FOUNDED"] },
   { title: "Books & patents", types: ["AUTHORED", "INVENTED", "PUBLISHED"] },
   { title: "Talks & interviews", types: ["SPOKE_AT", "INTERVIEWED_BY"] },
+  { title: "Stated views", types: ["EXPRESSED_OPINION_ON"] },
+  { title: "Teaching & associations", types: ["TAUGHT_AT", "STUDIED_AT", "MEMBER_OF", "ADVISED"] },
   { title: "Collaborators & recognition", types: ["COLLABORATED_WITH", "RECEIVED"] },
 ];
 
@@ -16,25 +19,18 @@ export default function Overview() {
   const { person, refresh } = usePerson();
   const [graph, setGraph] = useState<Graph | null>(null);
   const [claims, setClaims] = useState<{ claims: Claim[]; conflicts: Record<string, string[]> } | null>(null);
-  const [msg, setMsg] = useState("");
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     api.get<Graph>(`/api/persons/${person.slug}/graph`).then(setGraph);
     api.get<typeof claims>(`/api/persons/${person.slug}/claims`).then(setClaims);
-  }, [person.slug]);
+  }, [person.slug, tick]);
+  const onResearchDone = useCallback(() => { setTick((t) => t + 1); refresh(); }, [refresh]);
 
   const names = new Map(graph?.nodes.map((n) => [n.data.id, n.data]) ?? []);
   const rootEdges = graph?.edges.filter((e) => e.data.source === person.root_entity_id) ?? [];
   const s = person.stats;
 
-  async function research() {
-    setMsg("Running…");
-    try {
-      const r = await api.post<{ status: string; reason?: string; sources_added: number }>(`/api/persons/${person.slug}/research`);
-      setMsg(r.status === "ok" ? `Collected ${r.sources_added} new sources. Extraction comes in the next release.` : r.reason ?? r.status);
-      refresh();
-    } catch (e) { setMsg((e as Error).message); }
-  }
   async function toggleVisibility() {
     await api.patch(`/api/persons/${person.slug}/visibility`, { visibility: person.visibility === "private" ? "public_demo" : "private" });
     refresh();
@@ -94,14 +90,12 @@ export default function Overview() {
         })}
       </div>
 
-      {person.can_edit && person.is_owner && (
+      {person.can_edit && <ResearchPanel personRef={person.slug} onFinished={onResearchDone} />}
+      {person.is_owner && (
         <section className="card">
-          <h3>Owner controls</h3>
-          <div className="row wrap">
-            <button className="btn" onClick={research}>Collect public sources</button>
-            <button className="btn ghost" onClick={toggleVisibility}>{person.visibility === "private" ? "Publish as public demo" : "Make private"}</button>
-          </div>
-          {msg && <p className="small muted">{msg}</p>}
+          <h3>Visibility</h3>
+          <p className="small muted">{person.visibility === "private" ? "Only you can see this profile." : "Anyone can view this demo profile."}</p>
+          <button className="btn ghost sm" onClick={toggleVisibility}>{person.visibility === "private" ? "Publish as public demo" : "Make private"}</button>
         </section>
       )}
       <p className="disclaimer">Built only from publicly available sources. Items marked <em>Unverified</em> have not yet been reviewed by a person. Nothing here is a personality assessment.</p>

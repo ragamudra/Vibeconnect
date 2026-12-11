@@ -4,7 +4,7 @@ An evidence-backed knowledge graph and intelligence platform built from **public
 
 This is a generic multi-person platform. The first public demonstration profile is **Mathangi Sri Ramachandran**. It is loaded from a data file, and nothing in the code treats it as a special case.
 
-> **Status: vertical slice 1 (MVP foundation).** Identity onboarding, the generic data model, the evidence engine, graph visualisation, a review workflow and a grounded retrieval-only chat all work. LLM extraction and LLM-assisted chat are the next increments (see [Roadmap](#roadmap)).
+> **Status: step 2 complete.** Identity onboarding, the generic data model, the evidence engine, graph visualisation and a review workflow (step 1), plus a research pipeline that fetches, indexes and LLM-extracts sources, passage-level vector retrieval, and verified LLM chat (step 2). See [Roadmap](#roadmap).
 
 ---
 
@@ -28,7 +28,7 @@ cd frontend && npm install && npm run dev
 
 **Single-process mode:** run `npm run build` in `frontend/`. FastAPI then serves the built app at http://localhost:8000.
 
-**Tests:** `cd backend && pytest -q` runs 21 API and service tests.
+**Tests:** `cd backend && pytest -q` runs 35 tests. LLM, search and page fetching are replaced by scripted fakes, so no keys or network are needed.
 
 On first start the database (`backend/vibeconnect.db`) is created and the demo profile is seeded. Delete the file to reset.
 
@@ -40,12 +40,53 @@ Everything comes from environment variables (`.env`). See `.env.example`. **No k
 |---|---|
 | `DATABASE_URL` | SQLAlchemy URL (SQLite by default) |
 | `SEARCH_PROVIDER` / `SEARCH_API_KEY` | `none` \| `tavily` \| `serper` \| `brave`, used for identity discovery and source collection |
-| `LLM_PROVIDER` / `LLM_MODEL` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `none` \| `anthropic` \| `openai`, used for extraction and chat (next increment) |
+| `LLM_PROVIDER` / `LLM_MODEL` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `none` \| `anthropic` \| `openai`, used for extraction and chat |
+| `OPENAI_BASE_URL` | Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama) |
+| `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `local` (offline hashing embedder, default) \| `openai` (uses the same base URL and key) |
+| `FETCH_RESPECT_ROBOTS`, `FETCH_TIMEOUT` | Page fetching behaviour |
+| `RESEARCH_RESULTS_PER_CATEGORY`, `RESEARCH_MAX_SOURCES` | Research limits |
 | `SEED_DEMO` | Seed profiles in `backend/app/seed/profiles/` on startup |
 | `ALLOW_DEMO_REVIEW` | Let any user review evidence on public demo profiles (local demos) |
 | `CORS_ORIGINS` | Allowed frontend origins |
 
 ---
+
+### Example: OpenCode (OpenAI-compatible)
+
+```env
+LLM_PROVIDER=openai
+OPENAI_BASE_URL=https://opencode.ai/inference/openai/v1
+OPENAI_API_KEY=oc_sk_...        # in .env only, never committed
+LLM_MODEL=kimi-k3               # any chat model your plan covers
+EMBEDDING_PROVIDER=openai       # optional; "local" needs no key
+EMBEDDING_MODEL=text-embedding-3-small
+```
+
+## Research pipeline (step 2)
+
+`POST /api/persons/{ref}/research` starts a background job. Progress is shown in the Overview's Research panel.
+
+1. **Collect:** one search per category (career, ventures, patents, publications, interviews, talks, awards, opinions, associations). Skipped without a search provider.
+2. **Fetch:** downloads each source and strips chrome such as navigation, cookie banners and modals. Honours robots.txt and **never fetches LinkedIn**. Failures are recorded on the source, not hidden.
+3. **Index:** splits text into roughly 900-character passages and embeds them for retrieval, scoped to one person.
+4. **Extract:** an LLM turns each page into entities, relationships, claims and stated opinions. These code-level guards apply:
+   - **Identity gate:** a page must name the person and must not be judged to be about a namesake. Otherwise it's skipped (`about_person = no`).
+   - **Verbatim grounding:** every item must quote the page word for word. Items whose quote isn't found are dropped and counted.
+   - **Dedup and conflicts:** entities are matched within the person (for example "Nimbus Bank Ltd" and "Nimbus Bank"). Claims for the same fact with different values (same `fact_key`) become *disputed* side by side.
+   - **Review:** everything starts *unverified*, with confidence capped at 0.85.
+
+Without an LLM, steps 1–3 still run, so chat can quote real passages. Sources wait in *extraction pending* until an LLM is configured. A source can also be added by URL, or by pasting its text (transcripts, or pages the server can't fetch).
+
+## Chat (step 2)
+
+- **With an LLM:** the model receives numbered evidence. `F*` are graph facts and claims with their review status, `O*` are the person's own quoted statements, and `P*` are retrieved verbatim passages. It must answer in labelled sections citing those IDs. The verifier then drops:
+  - uncited sections, and citations to unknown IDs;
+  - predictions without assumptions and uncertainty;
+  - opinion statements not grounded in an `O*` or `P*` item;
+  - working-style answers that use personality-diagnosis language.
+
+  It also downgrades "documented fact" to "reported claim" unless a person has verified the evidence. If the LLM fails or nothing passes, the answer falls back to retrieval.
+- **Without an LLM:** answers are composed from the graph, with opinions only from quoted statements, timelines that include dated statements, and verbatim source passages.
 
 ## Architecture
 
@@ -134,12 +175,16 @@ frontend/
 
 ## The demonstration profile
 
-`backend/app/seed/profiles/mathangi-sri-ramachandran.json` contains 15 public sources, 27 entities, 33 relationships and 8 claims. Each one cites a source.
+`backend/app/seed/profiles/mathangi-sri-ramachandran.json` cites 14 public sources for every entity, relationship and claim.
 
-- The excerpts are **paraphrases of search-result summaries** gathered while building. The source pages couldn't be fetched from the build environment. So **every item starts as `unverified`**, with confidences between 0.35 and 0.9, and should be reviewed in the Evidence Explorer.
-- Real conflicts are kept as they are: patent counts of 20 vs "over 100" vs 108 from different sources, and two publication dates for *Capitalizing Data Science*.
-- No opinions are seeded. Skills are marked as inferred from authored work.
-- To add another profile, drop a JSON file in the same format into `seed/profiles/`.
+- **67 evidence excerpts are verbatim.** Each was checked word for word against page text fetched by the research pipeline (2026-12-11). Excerpts for pages that couldn't be fetched (Analytics Vidhya 2017/2019/2023 pages returned 502, Justia and The Org returned 403, Apress redirects off-network) remain labelled paraphrases.
+- **Corrected against the live pages:**
+  - The "Top 10 data scientists in India" recognition is now sourced to the Atlan interview that states it. The AIM 2019 list page doesn't name her, so it was removed.
+  - The AIM profile says "20 patents", not "20 patent grants".
+- **Conflicts kept as they are:** four different patent figures (20 patents; 20 patents with 10 grants; 108 published; over 100 grants) and two publication dates for *Capitalizing Data Science*.
+- **One stated view:** the argument of her DataHack Summit 2026 talk abstract on harness engineering, quoted verbatim and labelled as a talk abstract. Nothing else is attributed to her as an opinion.
+- **Review:** everything starts *unverified*, pending human review.
+- **Other profiles:** add a JSON file in the same format to `seed/profiles/`.
 
 ## Identity & privacy notes
 
@@ -149,8 +194,12 @@ frontend/
 
 ## Roadmap
 
-1. **Slice 1 (this):** data model, evidence engine, identity onboarding, graph UI, review workflow, retrieval-only chat, demo seed, tests.
-2. **Research and extraction:** fetch pages for collected sources, LLM extraction into entities, relationships and claims with verbatim excerpts, and deduplication within a person.
-3. **Vector retrieval:** chunk `sources.content` and use embeddings (sqlite-vec or pgvector) to give chat answers passage-level citations.
-4. **LLM chat:** grounded answers for opinion and temporal questions from dated statements, plus predictions and working-style analysis with explicit assumptions and uncertainty, all gated by the verifier.
-5. **Production:** real authentication, Postgres with migrations, background job queue, rate limiting, audit log for reviews.
+1. ✅ **Step 1:** data model, evidence engine, identity onboarding, graph UI, review workflow, retrieval-only chat, demo seed.
+2. ✅ **Step 2:** fetching, LLM extraction with verbatim grounding, vector retrieval, verified LLM chat, research jobs, user-submitted sources.
+3. **Next:**
+   - Run extraction live on the demo sources once an LLM is funded.
+   - Bulk review tools (approve all evidence from one source).
+   - Entity merge and split UI.
+   - Graph timeline view.
+   - sqlite-vec or pgvector at scale.
+4. **Production:** real authentication, Postgres with Alembic, a durable job queue in place of in-process background tasks, rate limiting, and an audit log for reviews.

@@ -74,7 +74,7 @@ export default function Chat() {
 function Answer({ a }: { a: ChatAnswer }) {
   return (
     <div className="bubble bot">
-      <div className="answer-meta small muted">{a.question_type} question · {a.mode === "llm" ? "LLM-assisted" : "retrieval only"}</div>
+      <div className="answer-meta small muted">{a.question_type} question · {a.mode === "llm" ? "LLM-assisted, verified" : "retrieval only"}</div>
       {a.sections.map((s, i) => <Section key={i} s={s} />)}
       {a.warnings?.length > 0 && <p className="small muted">Verifier removed {a.warnings.length} uncited statement(s).</p>}
     </div>
@@ -86,7 +86,11 @@ function Section({ s }: { s: AnswerSection }) {
   return (
     <div className={`ans ans-${s.kind} ${s.conflict ? "ans-conflict" : ""}`}>
       <div className="row"><KindBadge kind={s.kind} />{s.conflict && <span className="badge status-disputed">Conflict</span>}</div>
-      <p>{s.text}</p>
+      <p>{s.kind === "source_excerpt" ? `“${s.text}”` : s.text}</p>
+      {s.assumptions && s.assumptions.length > 0 && (
+        <div className="assume small"><b>Assumptions</b><ul>{s.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></div>
+      )}
+      {s.uncertainty && <p className="small assume"><b>Uncertainty:</b> {s.uncertainty}</p>}
       {s.citations.length > 0 && (
         <>
           <button className="cite-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -96,7 +100,7 @@ function Section({ s }: { s: AnswerSection }) {
             <li key={c.id}>
               <a href={c.source.url} target="_blank" rel="noreferrer noopener">{c.source.title}</a>
               <span className="muted small"> {c.source.publisher}{c.source.published_date ? ` · ${c.source.published_date}` : ""}</span>
-              <div className="small">{c.excerpt} <StatusBadge status={c.status} /></div>
+              <div className="small">{c.excerpt_is_verbatim ? `“${c.excerpt.length > 400 ? c.excerpt.slice(0, 400) + "…" : c.excerpt}”` : c.excerpt} <StatusBadge status={c.status} /></div>
             </li>))}</ol>}
         </>
       )}

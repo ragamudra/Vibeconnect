@@ -215,3 +215,32 @@ button.chip { cursor: pointer; min-height: 34px; }
   .chat-page { height: calc(100dvh - 180px); }
   .cands { grid-template-columns: 1fr 1fr; }
 }
+
+/* Step 2: research, sources, richer answers */
+.kind-source_excerpt { background: #12323a; color: var(--accent2); }
+.ans-source_excerpt { border-color: var(--accent2); }
+.ans-source_excerpt p { font-style: italic; color: #c8ccdb; }
+.assume { background: #1d1a10; border: 1px solid #4a3b16; border-radius: 10px; padding: 6px 10px; }
+.assume ul { margin: 4px 0 0; padding-left: 18px; }
+.research .providers { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.prov { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 99px; background: var(--bg2); border: 1px solid var(--line); color: var(--muted); }
+.prov i { width: 7px; height: 7px; border-radius: 50%; background: #5a6078; }
+.prov.on i { background: var(--ok); } .prov.on { color: var(--text); }
+.prov em { font-style: normal; color: var(--muted); }
+.job { margin: 8px 0; }
+.stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.stages span { text-align: center; padding: 4px 0; border-radius: 6px; background: var(--bg2); }
+.stages span.on { color: var(--text); background: #2a2140; } .stages span.done { color: var(--ok); }
+.bar { height: 6px; background: var(--bg2); border-radius: 9px; overflow: hidden; margin: 8px 0; }
+.bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .4s; }
+.jobst { text-transform: uppercase; font-size: .72rem; letter-spacing: .05em; }
+.jobst-done { color: var(--ok); } .jobst-failed { color: var(--bad); } .jobst-running, .jobst-queued { color: var(--warn); }
+.joblog { max-height: 220px; overflow: auto; background: var(--bg2); border-radius: 10px; padding: 8px 8px 8px 28px; color: #b8bdd0; word-break: break-word; }
+.addsrc { margin-top: 10px; }
+.addsrc summary { cursor: pointer; color: var(--accent2); font-weight: 600; font-size: .9rem; min-height: 32px; display: flex; align-items: center; }
+.addsrc form { display: grid; gap: 8px; margin-top: 8px; }
+.src-st { margin-top: 6px; }
+.fetch-fetched, .fetch-pasted, .ext-done { background: #12352a; color: var(--ok); }
+.fetch-failed, .fetch-blocked, .ext-failed { background: #3a1520; color: var(--bad); }
+.ext-pending { background: #3a2a10; color: var(--warn); }
+.sources .card { word-break: break-word; }

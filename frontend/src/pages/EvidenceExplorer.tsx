@@ -8,6 +8,10 @@ import { Loader } from "../components/Loader";
 import { usePerson } from "./PersonLayout";
 
 const FILTERS = ["all", "unverified", "verified", "corrected", "rejected"];
+const FETCH_LABEL: Record<string, string> = {
+  fetched: "page fetched", pasted: "text pasted", not_fetched: "not fetched yet", failed: "fetch failed",
+  blocked: "robots.txt blocked", skipped: "not fetched",
+};
 
 export default function EvidenceExplorer() {
   const { person, refresh } = usePerson();
@@ -75,7 +79,13 @@ export default function EvidenceExplorer() {
         <ul className="sources">{sources.map((s) => (
           <li key={s.id} className="card">
             <a href={s.url} target="_blank" rel="noreferrer noopener"><b>{s.title}</b></a>
-            <div className="small muted">{s.publisher} · {s.source_type.replace(/_/g, " ")}{s.published_date ? ` · ${s.published_date}` : ""} · via {s.retrieval_method.replace(/_/g, " ")}</div>
+            <div className="small muted">{s.publisher || new URL(s.url).hostname} · {s.source_type.replace(/_/g, " ")}{s.published_date ? ` · ${s.published_date}` : ""} · via {s.retrieval_method.replace(/_/g, " ")}</div>
+            <div className="row wrap src-st">
+              {s.fetch_status && <span className={`badge fetch-${s.fetch_status}`} title={s.fetch_error}>{FETCH_LABEL[s.fetch_status] ?? s.fetch_status}</span>}
+              {s.has_text && s.extraction_status && <span className={`badge ext-${s.extraction_status}`}>extraction {s.extraction_status}</span>}
+              {s.about_person === "no" && <span className="badge status-rejected">not about this person</span>}
+            </div>
+            {s.fetch_error && s.fetch_status !== "fetched" && <div className="small muted">{s.fetch_error}</div>}
           </li>))}</ul>
       ))}
     </main>

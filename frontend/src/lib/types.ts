@@ -11,12 +11,23 @@ export interface PersonSummary {
 export interface SourceRef {
   id: string; url: string; title: string; publisher: string; source_type: string;
   published_date: string | null; retrieval_method: string;
+  fetch_status?: string; fetch_error?: string; about_person?: string; extraction_status?: string; has_text?: boolean;
+}
+
+export interface ResearchJob {
+  id: string; kind: string; status: "queued" | "running" | "done" | "failed"; stage: string; progress: number;
+  counts: Record<string, number>; log: string[]; error: string; created_at: string; finished_at: string | null;
+}
+
+export interface Health {
+  search: { provider: string; available: boolean }; llm: { provider: string; available: boolean };
+  embeddings: { provider: string; available: boolean };
 }
 
 export interface EvidenceItem {
   id: string; subject_type: string; subject_id: string; excerpt: string; excerpt_is_verbatim: boolean;
   confidence: number; status: Status; reviewer_note: string; reviewed_at: string | null; source: SourceRef;
-  subject_label?: string;
+  subject_label?: string; is_opinion?: boolean;
 }
 
 export interface GraphNode { data: { id: string; label: string; type: string; status: Status; confidence: number;
@@ -49,7 +60,8 @@ export interface IdentitySearchResult {
     ambiguous: boolean; search_available: boolean };
 }
 
-export type SectionKind = "documented_fact" | "reported_claim" | "ai_interpretation" | "prediction" | "notice";
-export interface AnswerSection { kind: SectionKind; text: string; citations: EvidenceItem[]; conflict?: boolean }
+export type SectionKind = "documented_fact" | "reported_claim" | "source_excerpt" | "ai_interpretation" | "prediction" | "notice";
+export interface AnswerSection { kind: SectionKind; text: string; citations: EvidenceItem[]; conflict?: boolean;
+  assumptions?: string[]; uncertainty?: string }
 export interface ChatAnswer { conversation_id: string; question_type: string; mode: string;
   sections: AnswerSection[]; warnings: string[] }
