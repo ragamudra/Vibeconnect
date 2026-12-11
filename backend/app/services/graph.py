@@ -1,0 +1,89 @@
+"""Graph retrieval. Every query is scoped to a single person_id."""
+from __future__ import annotations
+
+from collections import Counter
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..models import Claim, Entity, Evidence, Person, Relationship, Source
+from .evidence import evidence_for
+
+
+def _evidence_counts(db: Session, person_id: str, subject_type: str) -> dict[str, int]:
+    rows = db.execute(select(Evidence.subject_id, func.count()).where(
+        Evidence.person_id == person_id, Evidence.subject_type == subject_type,
+        Evidence.status != "rejected").group_by(Evidence.subject_id)).all()
+    return dict(rows)
+
+
+def get_graph(db: Session, person: Person, include_rejected: bool = False, min_confidence: float = 0.0) -> dict:
+    ents = db.scalars(select(Entity).where(Entity.person_id == person.id)).all()
+    rels = db.scalars(select(Relationship).where(Relationship.person_id == person.id)).all()
+    ent_ev = _evidence_counts(db, person.id, "entity")
+    rel_ev = _evidence_counts(db, person.id, "relationship")
+
+    def keep(x) -> bool:
+        return (include_rejected or x.status != "rejected") and x.confidence >= min_confidence
+
+    nodes = [{"data": {"id": e.id, "label": e.name, "type": e.type, "status": e.status,
+                       "confidence": e.confidence, "evidence_count": ent_ev.get(e.id, 0),
+                       "is_root": e.id == person.root_entity_id}}
+             for e in ents if keep(e) or e.id == person.root_entity_id]
+    node_ids = {n["data"]["id"] for n in nodes}
+    edges = [{"data": {"id": r.id, "source": r.source_entity_id, "target": r.target_entity_id,
+                       "type": r.type, "label": r.label, "status": r.status, "confidence": r.confidence,
+                       "start_date": r.start_date, "end_date": r.end_date,
+                       "evidence_count": rel_ev.get(r.id, 0)}}
+             for r in rels if keep(r) and r.source_entity_id in node_ids and r.target_entity_id in node_ids]
+    return {"person_id": person.id, "nodes": nodes, "edges": edges,
+            "stats": {"nodes": len(nodes), "edges": len(edges),
+                      "by_type": dict(Counter(n["data"]["type"] for n in nodes))}}
+
+
+def serialize_evidence(ev: Evidence) -> dict:
+    s: Source = ev.source
+    return {"id": ev.id, "subject_type": ev.subject_type, "subject_id": ev.subject_id,
+            "excerpt": ev.excerpt, "excerpt_is_verbatim": ev.excerpt_is_verbatim,
+            "confidence": ev.confidence, "status": ev.status, "reviewer_note": ev.reviewer_note,
+            "reviewed_at": ev.reviewed_at.isoformat() if ev.reviewed_at else None,
+            "source": {"id": s.id, "url": s.url, "title": s.title, "publisher": s.publisher,
+                       "source_type": s.source_type, "published_date": s.published_date,
+                       "retrieval_method": s.retrieval_method}}
+
+
+def entity_detail(db: Session, person: Person, entity_id: str) -> dict | None:
+    e = db.get(Entity, entity_id)
+    if e is None or e.person_id != person.id:
+        return None
+    rels = db.scalars(select(Relationship).where(
+        Relationship.person_id == person.id,
+        (Relationship.source_entity_id == e.id) | (Relationship.target_entity_id == e.id))).all()
+    rel_ev = evidence_for(db, person.id, "relationship", [r.id for r in rels])
+    claims = db.scalars(select(Claim).where(Claim.person_id == person.id, Claim.entity_id == e.id)).all()
+    claim_ev = evidence_for(db, person.id, "claim", [c.id for c in claims])
+    return {
+        "entity": serialize_entity(e),
+        "evidence": [serialize_evidence(x) for x in evidence_for(db, person.id, "entity", [e.id]).get(e.id, [])],
+        "relationships": [{**serialize_relationship(r),
+                           "evidence": [serialize_evidence(x) for x in rel_ev.get(r.id, [])]} for r in rels],
+        "claims": [{**serialize_claim(c), "evidence": [serialize_evidence(x) for x in claim_ev.get(c.id, [])]}
+                   for c in claims],
+    }
+
+
+def serialize_entity(e: Entity) -> dict:
+    return {"id": e.id, "type": e.type, "name": e.name, "description": e.description,
+            "attributes": e.attributes, "status": e.status, "confidence": e.confidence}
+
+
+def serialize_relationship(r: Relationship) -> dict:
+    return {"id": r.id, "type": r.type, "label": r.label, "start_date": r.start_date, "end_date": r.end_date,
+            "status": r.status, "confidence": r.confidence, "attributes": r.attributes,
+            "source": {"id": r.source_entity.id, "name": r.source_entity.name, "type": r.source_entity.type},
+            "target": {"id": r.target_entity.id, "name": r.target_entity.name, "type": r.target_entity.type}}
+
+
+def serialize_claim(c: Claim) -> dict:
+    return {"id": c.id, "kind": c.kind, "topic": c.topic, "text": c.text, "conflict_key": c.conflict_key,
+            "status": c.status, "confidence": c.confidence, "entity_id": c.entity_id}
