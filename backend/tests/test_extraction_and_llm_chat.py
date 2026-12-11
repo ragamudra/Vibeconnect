@@ -331,3 +331,13 @@ def test_anthropic_key_alias(monkeypatch):
     monkeypatch.delenv("VIBECONNECT_ANTHROPIC_API_KEY")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "plain-key")
     assert Settings(_env_file=None).anthropic_api_key == "plain-key"
+
+
+def test_api_keys_are_stripped(monkeypatch):
+    # A leading space or trailing newline in a pasted key makes httpx reject the header.
+    from app.config import Settings
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("VIBECONNECT_ANTHROPIC_API_KEY", " sk-test-key\n")
+    monkeypatch.setenv("EMBEDDING_API_KEY", "\temb-key ")
+    s = Settings(_env_file=None)
+    assert s.anthropic_api_key == "sk-test-key" and s.embedding_api_key == "emb-key"

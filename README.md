@@ -76,9 +76,12 @@ headroom. API errors, refusals (`stop_reason: refusal`) and budget exhaustion ra
 refusal fallback beta is enabled.
 
 Live-run status (2026-12-11): with the seed's 14 URLs and no search provider, a `refresh`
-job fetched 8 pages (3 HTTP 502, 2 HTTP 403, 1 host blocked by the network), indexed 53
-chunks with OpenCode embeddings, and left extraction pending because no LLM key was available
-in that environment. The Claude extraction and chat run is still to be done.
+job fetched 8 pages (3 HTTP 502, 2 HTTP 403, 1 host blocked by the network) and indexed 53
+chunks with OpenCode embeddings. The Claude extraction and chat run is still blocked: the key
+supplied in `VIBECONNECT_ANTHROPIC_API_KEY` was rejected by the API (HTTP 401
+`invalid x-api-key`, also on `GET /v1/models`), so 0 entities/claims were extracted. Use a
+Console API key (`sk-ant-api03-...`). Keys are now whitespace-stripped on load; a stray leading
+space previously surfaced as an opaque `LocalProtocolError`.
 
 ### Example: OpenCode (OpenAI-compatible)
 

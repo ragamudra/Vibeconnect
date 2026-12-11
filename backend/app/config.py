@@ -1,7 +1,7 @@
 """Application settings. All providers/keys come from the environment (.env)."""
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     research_results_per_category: int = 5
     research_max_sources: int = 40
     extraction_max_chars: int = 24_000
+
+    @field_validator("anthropic_api_key", "openai_api_key", "opencode_api_key", "embedding_api_key",
+                     "search_api_key")
+    @classmethod
+    def _strip_key(cls, v: str) -> str:
+        # Pasted keys often carry a stray space/newline, which is an illegal HTTP header value.
+        return (v or "").strip()
 
     @property
     def cors_origin_list(self) -> list[str]:
