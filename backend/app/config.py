@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     # Embeddings for vector retrieval: local (offline hashing, default) | openai
     embedding_provider: str = "local"
     embedding_model: str = ""
+    # Optional separate endpoint/key for embeddings (defaults to OPENAI_BASE_URL / OPENAI_API_KEY).
+    # e.g. OpenCode Go: https://opencode.ai/inference/go/openai/v1
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
 
     # Page fetching
     fetch_timeout: float = 15.0

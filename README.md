@@ -42,7 +42,8 @@ Everything comes from environment variables (`.env`). See `.env.example`. **No k
 | `SEARCH_PROVIDER` / `SEARCH_API_KEY` | `none` \| `tavily` \| `serper` \| `brave`, used for identity discovery and source collection |
 | `LLM_PROVIDER` / `LLM_MODEL` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `none` \| `anthropic` \| `openai`, used for extraction and chat |
 | `OPENAI_BASE_URL` | Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama) |
-| `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `local` (offline hashing embedder, default) \| `openai` (uses the same base URL and key) |
+| `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `local` (offline hashing embedder, default) \| `openai` (any OpenAI-compatible embeddings API) |
+| `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` | Optional separate endpoint and key for embeddings. Defaults to `OPENAI_BASE_URL` / `OPENAI_API_KEY`. Changing the model re-indexes on the next research run. |
 | `FETCH_RESPECT_ROBOTS`, `FETCH_TIMEOUT` | Page fetching behaviour |
 | `RESEARCH_RESULTS_PER_CATEGORY`, `RESEARCH_MAX_SOURCES` | Research limits |
 | `SEED_DEMO` | Seed profiles in `backend/app/seed/profiles/` on startup |
@@ -58,8 +59,15 @@ LLM_PROVIDER=openai
 OPENAI_BASE_URL=https://opencode.ai/inference/openai/v1
 OPENAI_API_KEY=oc_sk_...        # in .env only, never committed
 LLM_MODEL=kimi-k3               # any chat model your plan covers
-EMBEDDING_PROVIDER=openai       # optional; "local" needs no key
+```
+
+**OpenCode Go plans:** Go chat models are meant for coding agents (OpenCode, Claude Code, Codex…), so Vibe Connect doesn't use Go for chat or extraction. Use OpenCode API balance or another provider for those. Go **embeddings** may be called from any client, and they noticeably improve passage retrieval:
+
+```env
+EMBEDDING_PROVIDER=openai
+EMBEDDING_BASE_URL=https://opencode.ai/inference/go/openai/v1
 EMBEDDING_MODEL=text-embedding-3-small
+EMBEDDING_API_KEY=oc_sk_...     # your Go key, in .env only
 ```
 
 ## Research pipeline (step 2)

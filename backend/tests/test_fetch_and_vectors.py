@@ -79,3 +79,24 @@ def test_sqlite_additive_migration(tmp_path):
     cols = {c["name"] for c in inspect(eng).get_columns("sources")}
     assert "sources.fetch_status" in added and {"fetch_status", "content_hash", "about_person"} <= cols
     assert add_missing_columns(eng) == []
+
+
+def test_switching_embedding_model_reindexes(client, monkeypatch):
+    from app.providers.embeddings import Embedder
+    from app.services import research, vector_index
+
+    pid = make_person(client, "emb-owner", "Kai Moreno")
+    client.post(f"/api/persons/{pid}/sources", headers=H("emb-owner"),
+                json={"url": "https://blog.example/kai", "text": "Kai Moreno builds search systems at Foo. " * 5})
+
+    class Other(Embedder):
+        name = "other-model"
+
+    monkeypatch.setattr(research, "get_embedder", lambda: Other())
+    monkeypatch.setattr(vector_index, "get_embedder", lambda: Other())
+    client.post(f"/api/persons/{pid}/research", headers=H("emb-owner"))
+    job = client.get(f"/api/persons/{pid}/research/latest", headers=H("emb-owner")).json()
+    assert job["status"] == "done" and job["counts"]["chunks_indexed"] >= 1
+    hits = vector_index.search(next(iter([__import__("app.db", fromlist=["SessionLocal"]).SessionLocal()])),
+                               pid, "search systems")
+    assert hits and all(ch.embedding_model == "other-model" for _, ch in hits)

@@ -4,7 +4,8 @@
   bigrams + character trigrams, sublinear TF, L2-normalised). No key, no
   download, works offline. It is lexical, not semantic, but good enough for
   passage retrieval on one person's sources.
-* ``openai``: text-embedding-3-small (or EMBEDDING_MODEL) via OPENAI_API_KEY.
+* ``openai``: text-embedding-3-small (or EMBEDDING_MODEL) on any OpenAI-compatible
+  embeddings endpoint (EMBEDDING_BASE_URL, else OPENAI_BASE_URL; EMBEDDING_API_KEY, else OPENAI_API_KEY).
 Falls back to ``local`` if the configured provider has no credentials.
 """
 from __future__ import annotations
@@ -79,6 +80,7 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 def get_embedder() -> Embedder:
     s = get_settings()
-    if s.embedding_provider.lower() == "openai" and s.openai_api_key:
-        return OpenAIEmbedder(s.openai_api_key, s.embedding_model, s.openai_base_url)
+    key = s.embedding_api_key or s.openai_api_key
+    if s.embedding_provider.lower() == "openai" and key:
+        return OpenAIEmbedder(key, s.embedding_model, s.embedding_base_url or s.openai_base_url)
     return Embedder()

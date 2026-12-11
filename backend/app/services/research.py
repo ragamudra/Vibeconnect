@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import SessionLocal
 from ..models import Person, ResearchJob, Source, SourceChunk, utcnow
+from ..providers.embeddings import get_embedder
 from ..providers.fetch import get_fetcher
 from ..providers.llm import get_llm_provider
 from ..providers.search import get_search_provider
@@ -193,11 +194,16 @@ def _fetch(ctx: _Ctx, person: Person, only: set[str]) -> None:
 
 def _index(ctx: _Ctx, person: Person, only: set[str]) -> None:
     ctx.stage("index", 0.5)
+    embedder = get_embedder()
     for src in _sources(ctx, person, only):
         if not src.content:
             continue
-        has = ctx.db.scalar(select(func.count()).select_from(SourceChunk).where(SourceChunk.source_id == src.id))
-        if has and src.extraction_status != "pending":
+        current = ctx.db.scalar(select(func.count()).select_from(SourceChunk).where(
+            SourceChunk.source_id == src.id, SourceChunk.embedding_model == embedder.name))
+        stale = ctx.db.scalar(select(func.count()).select_from(SourceChunk).where(
+            SourceChunk.source_id == src.id, SourceChunk.embedding_model != embedder.name))
+        # Re-index when the text changed (extraction pending) or the embedding model changed.
+        if current and not stale and src.extraction_status != "pending":
             continue
         n = index_source(ctx.db, src)
         ctx.count("chunks_indexed", n)
