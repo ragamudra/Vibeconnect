@@ -40,7 +40,8 @@ Everything comes from environment variables (`.env`). See `.env.example`. **No k
 |---|---|
 | `DATABASE_URL` | SQLAlchemy URL (SQLite by default) |
 | `SEARCH_PROVIDER` / `SEARCH_API_KEY` | `none` \| `tavily` \| `serper` \| `brave`, used for identity discovery and source collection |
-| `LLM_PROVIDER` / `LLM_MODEL` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `none` \| `anthropic` \| `openai`, used for extraction and chat |
+| `LLM_PROVIDER` / `LLM_MODEL` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `none` \| `anthropic` \| `openai` \| `opencode-go`, used for extraction and chat |
+| `OPENCODE_API_KEY` / `OPENCODE_BASE_URL` / `OPENCODE_SESSION_ID` | OpenCode Go subscription (`LLM_PROVIDER=opencode-go`) |
 | `OPENAI_BASE_URL` | Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama) |
 | `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `local` (offline hashing embedder, default) \| `openai` (any OpenAI-compatible embeddings API) |
 | `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` | Optional separate endpoint and key for embeddings. Defaults to `OPENAI_BASE_URL` / `OPENAI_API_KEY`. Changing the model re-indexes on the next research run. |
@@ -61,14 +62,18 @@ OPENAI_API_KEY=oc_sk_...        # in .env only, never committed
 LLM_MODEL=kimi-k3               # any chat model your plan covers
 ```
 
-**OpenCode Go plans:** Go chat models are meant for coding agents (OpenCode, Claude Code, Codex…), so Vibe Connect doesn't use Go for chat or extraction. Use OpenCode API balance or another provider for those. Go **embeddings** may be called from any client, and they noticeably improve passage retrieval:
+**OpenCode Go plans** bill against the Go subscription instead of API balance. Note that `/inference/openai/v1` bills API balance even when you have a Go plan.
 
 ```env
+LLM_PROVIDER=opencode-go
+LLM_MODEL=kimi-k3               # see GET https://opencode.ai/inference/go/v1/models
+OPENCODE_API_KEY=oc_sk_...      # in .env only, never committed
 EMBEDDING_PROVIDER=openai
 EMBEDDING_BASE_URL=https://opencode.ai/inference/go/openai/v1
 EMBEDDING_MODEL=text-embedding-3-small
-EMBEDDING_API_KEY=oc_sk_...     # your Go key, in .env only
 ```
+
+Vibe Connect identifies itself honestly to Go: it sends `User-Agent: vibeconnect/0.2` and a stable `x-opencode-session` id, and never poses as another client. OpenCode says Go chat is *designed for coding agents* and monitors traffic for abuse, so using it for this app's traffic is your call. Go embeddings may be called from any client. Kimi models reason before answering, so the provider adds extra output-token headroom, and extraction takes roughly 30–90 s per source.
 
 ## Research pipeline (step 2)
 

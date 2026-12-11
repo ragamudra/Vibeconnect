@@ -1,4 +1,5 @@
 import json
+import pytest
 
 from conftest import DEMO, H, make_person
 
@@ -203,3 +204,45 @@ def test_opinions_without_llm_quote_sources(client, fake_llm):
     assert op and "Evaluation harnesses" in op[0]["text"] and op[0]["citations"][0]["is_opinion"]
     t = _ask(client, pid, "op-owner", "How has Zara's thinking evolved over time?")
     assert any("2023" in s["text"] and "Stated view" in s["text"] for s in t["sections"])
+
+
+def test_opencode_go_provider_identifies_itself(monkeypatch):
+    """Go requests carry our own user agent and a stable session id, plus reasoning headroom."""
+    from app.providers import llm as llm_mod
+
+    calls = []
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"finish_reason": "stop", "message": {"content": "{\"ok\": true}"}}]}
+
+    def fake_post(url, **kw):
+        calls.append((url, kw))
+        return Resp()
+
+    monkeypatch.setattr(llm_mod.httpx, "post", fake_post)
+    p = llm_mod.OpenCodeGoProvider("k", "", "", "sess-1")
+    assert p.complete("sys", [{"role": "user", "content": "hi"}], max_tokens=100) == "{\"ok\": true}"
+    p.complete("sys", [{"role": "user", "content": "again"}])
+    url, kw = calls[0]
+    assert url == "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    assert kw["headers"]["User-Agent"] == "vibeconnect/0.2"
+    assert {c[1]["headers"]["x-opencode-session"] for c in calls} == {"sess-1"}
+    assert kw["json"]["model"] == "kimi-k3"
+    assert kw["json"]["max_tokens"] > 100
+
+
+def test_openai_provider_reports_exhausted_budget(monkeypatch):
+    from app.providers import llm as llm_mod
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}
+
+    monkeypatch.setattr(llm_mod.httpx, "post", lambda url, **kw: Resp())
+    with pytest.raises(llm_mod.LLMRequestError):
+        llm_mod.OpenAIProvider("k", "m").complete("s", [{"role": "user", "content": "x"}])

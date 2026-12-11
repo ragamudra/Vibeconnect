@@ -16,12 +16,16 @@ class Settings(BaseSettings):
     search_provider: str = "none"  # none | tavily | serper | brave
     search_api_key: str = ""
 
-    llm_provider: str = "none"  # none | anthropic | openai
+    llm_provider: str = "none"  # none | anthropic | openai | opencode-go
     llm_model: str = ""
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     # Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama ...)
     openai_base_url: str = "https://api.openai.com/v1"
+    # OpenCode Go subscription (LLM_PROVIDER=opencode-go)
+    opencode_api_key: str = ""
+    opencode_base_url: str = "https://opencode.ai/inference/go/openai/v1"
+    opencode_session_id: str = ""  # stable id sent as x-opencode-session; random per process if empty
 
     # Embeddings for vector retrieval: local (offline hashing, default) | openai
     embedding_provider: str = "local"

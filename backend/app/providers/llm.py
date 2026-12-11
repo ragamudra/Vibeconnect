@@ -1,6 +1,6 @@
 """LLM provider abstraction (used by extraction and chat in later steps).
 
-Select with LLM_PROVIDER (none | anthropic | openai). Missing keys never
+Select with LLM_PROVIDER (none | anthropic | openai | opencode-go). Missing keys never
 raise at import/startup: ``available`` is False and callers fall back to
 retrieval-only behaviour.
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 
 import httpx
 
@@ -55,17 +56,26 @@ class OpenAIProvider(LLMProvider):
     """OpenAI Chat Completions, or any OpenAI-compatible endpoint via OPENAI_BASE_URL."""
     name = "openai"
 
+    default_model = "gpt-4o-mini"
+    # Extra completion tokens granted to reasoning models (their hidden reasoning
+    # counts against max_tokens; without headroom the visible answer is empty).
+    reasoning_headroom = 0
+
     def __init__(self, api_key: str, model: str, base_url: str = "https://api.openai.com/v1"):
-        self.api_key, self.model = api_key, model or "gpt-4o-mini"
+        self.api_key, self.model = api_key, model or self.default_model
         self.base_url = base_url.rstrip("/")
         self.available = bool(api_key)
+
+    def headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.api_key}"}
 
     def complete(self, system, messages, max_tokens=1024):
         if not self.available:
             return super().complete(system, messages, max_tokens)
-        r = httpx.post(f"{self.base_url}/chat/completions", timeout=120,
-                       headers={"Authorization": f"Bearer {self.api_key}"},
-                       json={"model": self.model, "max_tokens": max_tokens, "temperature": 0.1,
+        r = httpx.post(f"{self.base_url}/chat/completions", timeout=300,
+                       headers=self.headers(),
+                       json={"model": self.model, "max_tokens": max_tokens + self.reasoning_headroom,
+                             "temperature": 0.1,
                              "messages": [{"role": "system", "content": system}, *messages]})
         if r.status_code >= 400:
             try:
@@ -73,7 +83,33 @@ class OpenAIProvider(LLMProvider):
             except ValueError:
                 msg = r.text[:200]
             raise LLMRequestError(f"{self.name} HTTP {r.status_code}: {msg[:300]}")
-        return r.json()["choices"][0]["message"].get("content") or ""
+        choice = r.json()["choices"][0]
+        content = choice["message"].get("content") or ""
+        if not content and choice.get("finish_reason") == "length":
+            raise LLMRequestError(f"{self.name}: output budget exhausted before an answer (raise max_tokens)")
+        return content
+
+
+class OpenCodeGoProvider(OpenAIProvider):
+    """OpenCode Go subscription models (OpenAI-compatible endpoint).
+
+    OpenCode asks non-OpenCode clients to identify themselves with their own
+    user agent and a stable ``x-opencode-session`` id. We do exactly that and
+    never pretend to be another client. Session id: one per running process
+    unless OPENCODE_SESSION_ID is set.
+    """
+    name = "opencode-go"
+    default_model = "kimi-k3"
+    reasoning_headroom = 4096
+    user_agent = "vibeconnect/0.2"
+
+    def __init__(self, api_key: str, model: str, base_url: str = "", session_id: str = ""):
+        super().__init__(api_key, model, base_url or "https://opencode.ai/inference/go/openai/v1")
+        self.session_id = session_id or f"vibeconnect-{uuid.uuid4()}"
+
+    def headers(self) -> dict:
+        return {**super().headers(), "User-Agent": self.user_agent,
+                "x-opencode-session": self.session_id}
 
 
 def parse_json(text: str):
@@ -125,4 +161,11 @@ def get_llm_provider(settings: Settings | None = None) -> LLMProvider:
         return AnthropicProvider(s.anthropic_api_key, s.llm_model)
     if p == "openai":
         return OpenAIProvider(s.openai_api_key, s.llm_model, s.openai_base_url)
+    if p in ("opencode-go", "opencode_go"):
+        global _go_session
+        _go_session = _go_session or s.opencode_session_id or f"vibeconnect-{uuid.uuid4()}"
+        return OpenCodeGoProvider(s.opencode_api_key, s.llm_model, s.opencode_base_url, _go_session)
     return LLMProvider()
+
+
+_go_session = ""

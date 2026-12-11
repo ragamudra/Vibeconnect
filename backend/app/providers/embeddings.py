@@ -83,7 +83,7 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 def get_embedder() -> Embedder:
     s = get_settings()
-    key = s.embedding_api_key or s.openai_api_key
+    key = s.embedding_api_key or s.openai_api_key or s.opencode_api_key
     if s.embedding_provider.lower() == "openai" and key:
         return OpenAIEmbedder(key, s.embedding_model, s.embedding_base_url or s.openai_base_url)
     return Embedder()
