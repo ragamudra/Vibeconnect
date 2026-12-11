@@ -32,7 +32,8 @@ QUESTION_TYPES = ["factual", "opinion", "temporal", "predictive", "relationship"
 
 _TYPE_PATTERNS = [
     ("predictive", r"\b(predict|future|next|plausible|likely|will she|will he|will they|career moves?)\b"),
-    ("relationship", r"\b(complement|compatib|work well with|working style|team ?mate|partner with)\b"),
+    ("relationship", r"\b(complement|compatib|work well with|working style|team ?mate|partner with|"
+                     r"(good|right|strong|bad|poor) (fit|match|choice)|suitab\w*|fit to|qualified to)\b"),
     ("temporal", r"\b(evolv|changed?|over time|timeline|trajectory|progress(ion)?|history)\b"),
     ("opinion", r"\b(think|thinks|opinion|believe|view on|views on|stance|feel about|position on)\b"),
 ]
@@ -207,7 +208,8 @@ def retrieval_sections(db: Session, person: Person, question: str, qtype: str) -
     if qtype != "opinion" and topic_claims:
         groups: dict[str, list[Claim]] = {}
         for c in topic_claims:
-            groups.setdefault(c.conflict_key or c.id, []).append(c)
+            # Only disputed claims are grouped; same-slot values from different dates are a timeline.
+            groups.setdefault(c.conflict_key if c.status == "disputed" else c.id, []).append(c)
         for key, group in groups.items():
             if len(group) > 1:
                 sections.append({"kind": "reported_claim", "conflict": True,
@@ -288,7 +290,12 @@ Hard rules:
 - Never invent facts, dates, numbers, employers, quotes or opinions. If evidence is missing, say so in a notice.
 - Opinions: only report views the person expressed themselves (O* or P* items). Never infer what they think.
   If there is no such evidence, return a single notice saying no sourced statement exists.
-- If sources disagree, present each version with its citation; do not pick one.
+- If sources disagree, present each version with its citation; do not pick one. Values from different
+  dates are a timeline, not a disagreement: for "now"/"current" questions lead with the most recent dated
+  evidence, give its date, and say it may have changed since.
+- Describe companies, products and people only as the evidence does; do not add background from outside
+  knowledge (industry, size, reputation).
+- Do not mention evidence ids in "text"; put them only in "cite".
 - Working-style / compatibility questions: reason only from observable professional evidence (roles, teams
   built, work published, topics spoken about). Never diagnose personality, psychology or private traits.
 - Be concise: at most 6 sections, each at most 3 sentences."""
@@ -300,8 +307,10 @@ _GUIDE = {
                 "how views or focus evolved is an ai_interpretation.",
     "predictive": "Give at most three plausible possibilities as prediction sections, each with assumptions "
                   "and uncertainty. Ground each in cited evidence (career pattern, ventures, stated interests).",
-    "relationship": "Describe professional working styles that could complement this person, as "
-                    "ai_interpretation sections grounded in cited observable professional evidence only.",
+    "relationship": "For fit/suitability questions, weigh relevant cited experience and also name gaps the "
+                    "evidence does not cover; for working-style questions, describe professional styles that "
+                    "could complement this person. Any judgement is an ai_interpretation grounded in cited, "
+                    "observable professional evidence only; never assess personality or character.",
 }
 
 
@@ -328,7 +337,7 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
         fid = f"F{j}"
         citations[fid] = _cite(claim_evs.get(c.id, []))
         conflict = " (DISPUTED: other sources give a different value)" if c.status == "disputed" else ""
-        lines.append(f"[{fid}] Claim: {c.text}{conflict} (status: {c.status})")
+        lines.append(f"[{fid}] Claim ({c.stated_date or 'undated'}): {c.text}{conflict} (status: {c.status})")
     for k, (c, idea, evs) in enumerate(_opinion_items(db, person, None)[:30], 1):
         oid = f"O{k}"
         citations[oid] = _opinion_cites(evs)
@@ -355,12 +364,16 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
                 if c["id"] not in seen:
                     seen.add(c["id"])
                     cites.append(c)
-        item = {"kind": sec.get("kind"), "text": str(sec.get("text", ""))[:1500], "citations": cites}
+        text = _EVIDENCE_ID.sub("", str(sec.get("text", ""))).replace(" .", ".").strip()
+        item = {"kind": sec.get("kind"), "text": text[:1500], "citations": cites}
         if sec.get("kind") == "prediction":
             item["assumptions"] = [str(a)[:300] for a in (sec.get("assumptions") or []) if str(a).strip()][:5]
             item["uncertainty"] = str(sec.get("uncertainty", ""))[:300]
         out.append(item)
     return out
+
+
+_EVIDENCE_ID = re.compile(r"\s*[\(\[]\s*(?:[FOP]\d+\s*(?:,\s*)?)+[\)\]]")
 
 
 def _short(r: Relationship) -> str:

@@ -52,7 +52,9 @@ Rules:
 - claims: atomic factual statements about the person (counts, roles, dates, achievements). kind is
   "documented_fact" if the document states it directly as fact, "reported_claim" if it reports what others
   say or is promotional/unclear. For single-valued facts give a short snake_case "fact_key"
-  (e.g. "patent_count", "current_title", "years_experience") so conflicting values can be detected.
+  (e.g. "patent_count", "current_title", "years_experience") so conflicting values can be detected. Only
+  set fact_key when the claim states that slot's value (current_title = a job title, not a description of
+  duties); otherwise null. Set stated_date to when the document says the fact held, if it says so.
 - opinions: ONLY views the person expresses themselves (quoted or directly attributed, e.g. "she said",
   first-person interview answers). "summary" must be a neutral one-sentence paraphrase. Never infer opinions,
   personality traits or feelings. If none are present, return an empty list.

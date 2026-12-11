@@ -6,7 +6,10 @@ evidence unless a reviewer set it directly:
   * all evidence ``rejected``           -> subject ``rejected``
   * otherwise                           -> subject ``unverified``
 Conflicting claims (same ``conflict_key``) are flagged ``disputed`` while
-more than one non-rejected alternative remains. Nothing is auto-resolved.
+more than one non-rejected alternative remains for the same period. Values
+stated in different years (e.g. a job title in 2019 and another in 2024) form
+a timeline, not a conflict; an undated value overlaps every period.
+Nothing is auto-resolved.
 """
 from __future__ import annotations
 
@@ -40,6 +43,15 @@ def attach_evidence(db: Session, *, person_id: str, source: Source, subject_type
     subject = get_subject(db, person_id, subject_type, subject_id)
     if subject is None:
         raise EvidenceError("Subject not found for this person")
+    # The same excerpt from the same source is one piece of evidence, however often it is attached
+    # (e.g. a re-extracted page, or a seed excerpt that extraction finds again).
+    dup = db.scalar(select(Evidence).where(Evidence.person_id == person_id, Evidence.source_id == source.id,
+                                           Evidence.subject_type == subject_type, Evidence.subject_id == subject_id,
+                                           Evidence.excerpt == excerpt))
+    if dup is not None:
+        dup.confidence = max(dup.confidence, max(0.0, min(1.0, confidence)))
+        dup.excerpt_is_verbatim = dup.excerpt_is_verbatim or verbatim
+        return dup
     ev = Evidence(person_id=person_id, source_id=source.id, subject_type=subject_type, subject_id=subject_id,
                   excerpt=excerpt, excerpt_is_verbatim=verbatim, confidence=max(0.0, min(1.0, confidence)),
                   status=status)
@@ -90,12 +102,23 @@ def recompute_subject_status(db: Session, person_id: str, subject_type: str, sub
     return new
 
 
+def _year(date: str | None) -> str | None:
+    return date[:4] if date and len(date) >= 4 and date[:4].isdigit() else None
+
+
+def same_period(a: Claim, b: Claim) -> bool:
+    """Two values for one fact slot compete only if they could describe the same time."""
+    ya, yb = _year(a.stated_date), _year(b.stated_date)
+    return ya is None or yb is None or ya == yb
+
+
 def _conflict_status(db: Session, claim: Claim, base: str) -> str:
     siblings = db.scalars(select(Claim).where(Claim.person_id == claim.person_id,
                                               Claim.conflict_key == claim.conflict_key,
                                               Claim.id != claim.id,
                                               Claim.status != "rejected")).all()
-    return "disputed" if siblings and base != "verified" else base
+    competing = [c for c in siblings if same_period(claim, c)]
+    return "disputed" if competing and base != "verified" else base
 
 
 def refresh_conflict_group(db: Session, person_id: str, key: str, skip: str | None = None) -> None:

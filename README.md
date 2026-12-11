@@ -75,13 +75,28 @@ headroom. API errors, refusals (`stop_reason: refusal`) and budget exhaustion ra
 `LLMRequestError` with the API's message. With `ANTHROPIC_FALLBACKS=default` the server-side
 refusal fallback beta is enabled.
 
-Live-run status (2026-12-11): with the seed's 14 URLs and no search provider, a `refresh`
-job fetched 8 pages (3 HTTP 502, 2 HTTP 403, 1 host blocked by the network) and indexed 53
-chunks with OpenCode embeddings. The Claude extraction and chat run is still blocked: the key
-supplied in `VIBECONNECT_ANTHROPIC_API_KEY` was rejected by the API (HTTP 401
-`invalid x-api-key`, also on `GET /v1/models`), so 0 entities/claims were extracted. Use a
-Console API key (`sk-ant-api03-...`). Keys are now whitespace-stripped on load; a stray leading
-space previously surfaced as an opaque `LocalProtocolError`.
+Live-run notes (2026-12-11, `LLM_PROVIDER=anthropic`, default model, `LLM_EFFORT=medium`;
+OpenCode Go `text-embedding-3-small` embeddings). With the seed's 14 URLs and no search provider,
+a `refresh` job fetched 8 pages (3 HTTP 502, 2 HTTP 403, 1 host blocked by the network) and
+indexed 53 chunks. Extraction ran on all 8 (8 LLM calls, about 25k input and 13.5k output tokens,
+roughly $0.19 at $2/$10 per million): 16 new entities, 9 relationships, 22 claims and 8 quoted
+opinions. Every one of the ~200 verbatim excerpts was found in its source text, and no namesake
+material was stored. The podcast page turned out to be an untranscribed placeholder; Claude produced
+items from its title alone, and all of them were dropped by the verbatim-quote gate. Five chat
+questions (current employer, views on agentic AI, change over time, next focus, fintech-advisor fit)
+cost about $0.10 in total. All answers were cited, interpretations and predictions were labelled, and
+every prediction carried assumptions and an uncertainty statement.
+
+Fixes from that run: claims for the same fact slot are now *disputed* only when they could describe
+the same period (same year, or either undated). A 2019 job title and a 2024 one form a career
+timeline, not a conflict; before this fix every `current_title` claim was disputed and "Where does
+she work now?" had no clear answer. Evidence is deduplicated per (source, subject, excerpt). Chat
+gives the model each claim's date, tells it to lead with the most recent dated evidence for "now"
+questions, forbids outside-knowledge background on companies, strips evidence ids from answer text,
+and routes fit/suitability questions to the working-style rules (professional evidence only, gaps
+named, no personality assessment). Still worth reviewing by hand: WORKED_AT Citibank India rests on
+"has assisted different companies such as …" (confidence 0.7), and patent counts (20, 108, 100+)
+remain genuinely disputed.
 
 ### Example: OpenCode (OpenAI-compatible)
 

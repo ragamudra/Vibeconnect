@@ -341,3 +341,70 @@ def test_api_keys_are_stripped(monkeypatch):
     monkeypatch.setenv("EMBEDDING_API_KEY", "\temb-key ")
     s = Settings(_env_file=None)
     assert s.anthropic_api_key == "sk-test-key" and s.embedding_api_key == "emb-key"
+
+
+TIMELINE_PAGE = ("Zara Okafor timeline. In 2019 Zara Okafor was Head of Analytics at Nimbus Bank. "
+                 "In 2024 Zara Okafor became Chief Data Officer at Ledgerly. "
+                 "A 2024 conference bio calls Zara Okafor the CTO of Ledgerly. "
+                 "Zara Okafor holds 12 patents in fraud detection.")
+
+
+def _timeline_extraction(patent_quote="Zara Okafor holds 12 patents in fraud detection."):
+    return {"about_person": "yes", "identity_reason": "same person", "entities": [], "relationships": [],
+            "opinions": [], "claims": [
+                {"kind": "documented_fact", "topic": "role", "text": "Head of Analytics at Nimbus Bank.",
+                 "fact_key": "current_title", "stated_date": "2019",
+                 "quote": "In 2019 Zara Okafor was Head of Analytics at Nimbus Bank."},
+                {"kind": "documented_fact", "topic": "role", "text": "Chief Data Officer at Ledgerly.",
+                 "fact_key": "current_title", "stated_date": "2024",
+                 "quote": "In 2024 Zara Okafor became Chief Data Officer at Ledgerly."},
+                {"kind": "reported_claim", "topic": "role", "text": "CTO of Ledgerly per a conference bio.",
+                 "fact_key": "current_title", "stated_date": "2024-05",
+                 "quote": "A 2024 conference bio calls Zara Okafor the CTO of Ledgerly."},
+                {"kind": "documented_fact", "topic": "patents", "text": "Holds 12 patents in fraud detection.",
+                 "fact_key": "patent_count", "quote": patent_quote}]}
+
+
+def test_conflicts_are_period_aware_and_evidence_is_not_duplicated(client, fake_llm):
+    pid = make_person(client, "tl-owner", "Zara Okafor")
+    fake_llm(lambda s, u: json.dumps(_timeline_extraction()))
+    src = {"url": "https://news.example/zara-timeline", "title": "Zara timeline", "text": TIMELINE_PAGE}
+    client.post(f"/api/persons/{pid}/sources", headers=H("tl-owner"), json=src)
+    data = client.get(f"/api/persons/{pid}/claims", headers=H("tl-owner")).json()
+    status = {c["text"]: c["status"] for c in data["claims"]}
+    # 2019 vs 2024 titles are a career timeline; two different 2024 titles do compete.
+    assert status["Head of Analytics at Nimbus Bank."] == "unverified"
+    assert status["Chief Data Officer at Ledgerly."] == "disputed"
+    assert status["CTO of Ledgerly per a conference bio."] == "disputed"
+    assert len(data["conflicts"]["current_title"]) == 2
+
+    # Re-extracting the same page attaches no duplicate evidence.
+    before = len(client.get(f"/api/persons/{pid}/evidence?subject_type=claim", headers=H("tl-owner")).json())
+    client.post(f"/api/persons/{pid}/sources", headers=H("tl-owner"), json={**src, "text": TIMELINE_PAGE + " "})
+    after = client.get(f"/api/persons/{pid}/evidence?subject_type=claim", headers=H("tl-owner")).json()
+    assert before == len(after) == 4
+    assert len({(e["subject_id"], e["excerpt"]) for e in after}) == 4
+
+
+def test_llm_chat_gets_claim_dates_and_hides_evidence_ids(client, fake_llm):
+    from app.services.chat import classify
+    assert classify("Would she be a good fit to advise a fintech startup on AI?") == "relationship"
+    assert classify("Where does she work now?") == "factual"
+
+    pid = make_person(client, "tl-chat", "Zara Okafor")
+    fake_llm(lambda s, u: json.dumps(_timeline_extraction()))
+    client.post(f"/api/persons/{pid}/sources", headers=H("tl-chat"),
+                json={"url": "https://news.example/zara-timeline", "title": "Zara timeline", "text": TIMELINE_PAGE})
+    seen = {}
+
+    def responder(system, user):
+        seen["user"], seen["system"] = user, system
+        fid = next(line.split("]")[0][1:] for line in user.splitlines() if "Chief Data Officer" in line)
+        return json.dumps({"sections": [{"kind": "reported_claim", "cite": [fid],
+                                         "text": f"Most recently (2024) she is CDO at Ledgerly ({fid})."}]})
+    fake_llm(responder)
+    a = _ask(client, pid, "tl-chat", "Where does Zara work now?")
+    assert "Claim (2019): Head of Analytics" in seen["user"] and "Claim (2024): Chief Data Officer" in seen["user"]
+    assert "most recent dated" in seen["system"]
+    assert a["mode"] == "llm" and a["sections"][0]["citations"]
+    assert a["sections"][0]["text"] == "Most recently (2024) she is CDO at Ledgerly."

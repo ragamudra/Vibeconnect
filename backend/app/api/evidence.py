@@ -56,7 +56,7 @@ def list_claims(ref: str, db: Session = Depends(get_db), user_id=Depends(current
         by.setdefault(e.subject_id, []).append(serialize_evidence(e))
     conflicts = {}
     for c in claims:
-        if c.conflict_key:
+        if c.conflict_key and c.status == "disputed":
             conflicts.setdefault(c.conflict_key, []).append(c.id)
     return {"claims": [{**serialize_claim(c), "evidence": by.get(c.id, [])} for c in claims],
             "conflicts": {k: v for k, v in conflicts.items() if len(v) > 1}}
