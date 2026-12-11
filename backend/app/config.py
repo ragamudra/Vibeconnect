@@ -1,6 +1,7 @@
 """Application settings. All providers/keys come from the environment (.env)."""
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,7 +19,10 @@ class Settings(BaseSettings):
 
     llm_provider: str = "none"  # none | anthropic | openai | opencode-go
     llm_model: str = ""
-    anthropic_api_key: str = ""
+    # VIBECONNECT_ANTHROPIC_API_KEY is accepted too: some hosted runtimes (e.g. cloud
+    # coding sessions) reserve ANTHROPIC_API_KEY for themselves and strip it.
+    anthropic_api_key: str = Field("", validation_alias=AliasChoices(
+        "VIBECONNECT_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "anthropic_api_key"))
     # Claude: thinking effort (low|medium|high|xhigh|max; "" = model default) and the
     # server-side refusal fallback mode ("default", or "" to disable).
     llm_effort: str = "medium"

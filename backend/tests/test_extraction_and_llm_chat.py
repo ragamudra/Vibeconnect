@@ -321,3 +321,13 @@ def test_anthropic_provider_optional_fields(monkeypatch):
     off = llm_mod.AnthropicProvider("k", "m", effort="", fallbacks="")
     assert "fallbacks" not in off.payload("s", [], 10) and "output_config" not in off.payload("s", [], 10)
     assert "anthropic-beta" not in off.headers()
+
+
+def test_anthropic_key_alias(monkeypatch):
+    from app.config import Settings
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("VIBECONNECT_ANTHROPIC_API_KEY", "alias-key")
+    assert Settings(_env_file=None).anthropic_api_key == "alias-key"
+    monkeypatch.delenv("VIBECONNECT_ANTHROPIC_API_KEY")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "plain-key")
+    assert Settings(_env_file=None).anthropic_api_key == "plain-key"
