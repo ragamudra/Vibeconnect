@@ -26,28 +26,31 @@ _STOP = set("a an the of on at in to for and or is are was were be been has have
 
 
 class Embedder:
-    name = "local-hash-512"
     dim = 512
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         return [self._one(t) for t in texts]
 
+    # Feature-class weights. Kept separate from counts so sublinear TF (1 + log count)
+    # is always >= 1; mixing fractional weights into the log made rare n-grams negative.
+    W_WORD, W_BIGRAM, W_TRIGRAM = 1.0, 0.7, 0.15
+    name = "local-hash-512-v2"
+
     def _one(self, text: str) -> list[float]:
         vec = [0.0] * self.dim
         words = [w for w in _WORD.findall(text.lower()) if w not in _STOP]
-        feats: dict[str, float] = {}
+        counts: dict[tuple[str, float], int] = {}
         for i, w in enumerate(words):
-            feats[w] = feats.get(w, 0) + 1.0
+            feats = [(w, self.W_WORD)]
             if i:
-                bg = words[i - 1] + "_" + w
-                feats[bg] = feats.get(bg, 0) + 0.7
+                feats.append((words[i - 1] + "_" + w, self.W_BIGRAM))
             if len(w) > 4:
-                for j in range(len(w) - 2):
-                    tri = "#" + w[j:j + 3]
-                    feats[tri] = feats.get(tri, 0) + 0.15
-        for f, tf in feats.items():
+                feats.extend(("#" + w[j:j + 3], self.W_TRIGRAM) for j in range(len(w) - 2))
+            for f in feats:
+                counts[f] = counts.get(f, 0) + 1
+        for (f, weight), n in counts.items():
             h = int.from_bytes(hashlib.md5(f.encode()).digest()[:4], "little")
-            vec[h % self.dim] += (1 + math.log(tf)) * (1 if (h >> 31) & 1 else -1)
+            vec[h % self.dim] += weight * (1 + math.log(n)) * (1 if (h >> 31) & 1 else -1)
         norm = math.sqrt(sum(v * v for v in vec)) or 1.0
         return [round(v / norm, 5) for v in vec]
 

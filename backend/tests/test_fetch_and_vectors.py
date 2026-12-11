@@ -36,6 +36,9 @@ def test_chunking_and_local_embeddings():
     e = Embedder()
     a, b, c = e.embed(["patents granted to the inventor", "she holds many patents", "food delivery logistics"])
     assert cosine(a, b) > cosine(a, c)
+    # Repetition must not change direction much (regression: fractional weights inside log() went negative).
+    one, five = e.embed(["Kai Moreno builds search systems.", "Kai Moreno builds search systems. " * 5])
+    assert cosine(one, five) > 0.9
 
 
 def test_pasted_source_is_indexed_and_searchable_but_isolated(client):
@@ -81,7 +84,10 @@ def test_sqlite_additive_migration(tmp_path):
     assert add_missing_columns(eng) == []
 
 
-def test_switching_embedding_model_reindexes(client, monkeypatch):
+def test_switching_embedding_model_reindexes(client, monkeypatch, fake_fetch):
+    from sqlalchemy import select
+
+    from app.models import SourceChunk
     from app.providers.embeddings import Embedder
     from app.services import research, vector_index
 
@@ -92,11 +98,14 @@ def test_switching_embedding_model_reindexes(client, monkeypatch):
     class Other(Embedder):
         name = "other-model"
 
+    fake_fetch({})  # no real network in tests
     monkeypatch.setattr(research, "get_embedder", lambda: Other())
     monkeypatch.setattr(vector_index, "get_embedder", lambda: Other())
     client.post(f"/api/persons/{pid}/research", headers=H("emb-owner"))
     job = client.get(f"/api/persons/{pid}/research/latest", headers=H("emb-owner")).json()
     assert job["status"] == "done" and job["counts"]["chunks_indexed"] >= 1
-    hits = vector_index.search(next(iter([__import__("app.db", fromlist=["SessionLocal"]).SessionLocal()])),
-                               pid, "search systems")
+    from app.db import SessionLocal
+    with SessionLocal() as db:
+        rows = db.scalars(select(SourceChunk).where(SourceChunk.person_id == pid)).all()
+        hits = vector_index.search(db, pid, "search systems")
     assert hits and all(ch.embedding_model == "other-model" for _, ch in hits)
