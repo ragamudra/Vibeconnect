@@ -30,26 +30,72 @@ class LLMProvider:
         raise LLMUnavailable("No LLM provider configured (set LLM_PROVIDER and its API key).")
 
 
-class AnthropicProvider(LLMProvider):
-    name = "anthropic"
+class LLMRequestError(RuntimeError):
+    pass
 
-    def __init__(self, api_key: str, model: str):
-        self.api_key, self.model = api_key, model or "claude-sonnet-5-5"
+
+class AnthropicProvider(LLMProvider):
+    """Claude Messages API over raw HTTP (no SDK dependency).
+
+    Current models think adaptively and that thinking counts against
+    ``max_tokens``, so callers' budgets get ``thinking_headroom`` added. Effort
+    (LLM_EFFORT) bounds thinking depth. ``fallbacks`` enables the server-side
+    refusal fallback (set ANTHROPIC_FALLBACKS="" to turn it off).
+    """
+    name = "anthropic"
+    api_url = "https://api.anthropic.com/v1/messages"
+    api_version = "2026-10-21"
+    fallback_beta = "server-side-fallback-2026-07-01"
+    default_model = "claude-sonnet-5-5"
+    thinking_headroom = 8192
+    timeout = httpx.Timeout(300.0, connect=15.0)
+
+    def __init__(self, api_key: str, model: str, effort: str = "medium", fallbacks: str = "default"):
+        self.api_key, self.model = api_key, model or self.default_model
+        self.effort, self.fallbacks = effort, fallbacks
         self.available = bool(api_key)
+
+    def headers(self) -> dict:
+        h = {"x-api-key": self.api_key, "anthropic-version": self.api_version,
+             "content-type": "application/json"}
+        if self.fallbacks:
+            h["anthropic-beta"] = self.fallback_beta
+        return h
+
+    def payload(self, system, messages, max_tokens) -> dict:
+        body = {"model": self.model, "system": system, "messages": messages,
+                "max_tokens": max_tokens + self.thinking_headroom}
+        if self.effort:
+            body["output_config"] = {"effort": self.effort}
+        if self.fallbacks:
+            body["fallbacks"] = self.fallbacks
+        return body
 
     def complete(self, system, messages, max_tokens=1024):
         if not self.available:
             return super().complete(system, messages, max_tokens)
-        r = httpx.post("https://api.anthropic.com/v1/messages", timeout=60,
-                       headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01"},
-                       json={"model": self.model, "system": system, "messages": messages,
-                             "max_tokens": max_tokens})
-        r.raise_for_status()
-        return "".join(b.get("text", "") for b in r.json().get("content", []))
-
-
-class LLMRequestError(RuntimeError):
-    pass
+        try:
+            r = httpx.post(self.api_url, timeout=self.timeout, headers=self.headers(),
+                           json=self.payload(system, messages, max_tokens))
+        except httpx.HTTPError as e:
+            raise LLMRequestError(f"anthropic request failed: {type(e).__name__}") from e
+        if r.status_code >= 400:
+            try:
+                err = r.json().get("error", {})
+                msg = f"{err.get('type', '')}: {err.get('message', '')}"
+            except ValueError:
+                msg = r.text[:200]
+            raise LLMRequestError(f"anthropic HTTP {r.status_code}: {msg[:300]}")
+        data = r.json()
+        self.last_usage = data.get("usage") or {}
+        stop = data.get("stop_reason")
+        if stop == "refusal":
+            cat = (data.get("stop_details") or {}).get("category")
+            raise LLMRequestError(f"anthropic: request declined (refusal, category={cat})")
+        text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+        if not text and stop == "max_tokens":
+            raise LLMRequestError("anthropic: output budget exhausted before an answer (raise max_tokens)")
+        return text
 
 
 class OpenAIProvider(LLMProvider):
@@ -158,7 +204,7 @@ def get_llm_provider(settings: Settings | None = None) -> LLMProvider:
     s = settings or get_settings()
     p = s.llm_provider.lower()
     if p == "anthropic":
-        return AnthropicProvider(s.anthropic_api_key, s.llm_model)
+        return AnthropicProvider(s.anthropic_api_key, s.llm_model, s.llm_effort, s.anthropic_fallbacks)
     if p == "openai":
         return OpenAIProvider(s.openai_api_key, s.llm_model, s.openai_base_url)
     if p in ("opencode-go", "opencode_go"):

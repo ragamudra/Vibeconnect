@@ -246,3 +246,78 @@ def test_openai_provider_reports_exhausted_budget(monkeypatch):
     monkeypatch.setattr(llm_mod.httpx, "post", lambda url, **kw: Resp())
     with pytest.raises(llm_mod.LLMRequestError):
         llm_mod.OpenAIProvider("k", "m").complete("s", [{"role": "user", "content": "x"}])
+
+
+def _anthropic_resp(status=200, body=None):
+    class Resp:
+        status_code = status
+        text = ""
+
+        def json(self):
+            return body
+
+    return Resp()
+
+
+def test_anthropic_provider_request_shape(monkeypatch):
+    from app.providers import llm as llm_mod
+
+    calls = []
+
+    def fake_post(url, **kw):
+        calls.append((url, kw))
+        return _anthropic_resp(body={"stop_reason": "end_turn", "usage": {"input_tokens": 5},
+                                     "content": [{"type": "thinking", "thinking": ""},
+                                                 {"type": "text", "text": "{\"ok\": true}"}]})
+
+    monkeypatch.setattr(llm_mod.httpx, "post", fake_post)
+    p = llm_mod.AnthropicProvider("k", "")
+    assert p.complete("sys", [{"role": "user", "content": "hi"}], max_tokens=100) == "{\"ok\": true}"
+    url, kw = calls[0]
+    assert url == "https://api.anthropic.com/v1/messages"
+    assert kw["headers"]["anthropic-version"] == "2026-10-21"
+    assert kw["headers"]["x-api-key"] == "k"
+    body = kw["json"]
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["max_tokens"] > 100  # thinking headroom
+    assert body["output_config"] == {"effort": "medium"}
+    assert not {"temperature", "top_p", "top_k"} & body.keys()  # rejected on 2026-10-21
+    assert p.last_usage == {"input_tokens": 5}
+
+
+def test_anthropic_provider_errors(monkeypatch):
+    from app.providers import llm as llm_mod
+
+    p = llm_mod.AnthropicProvider("k", "m", effort="", fallbacks="")
+    err = {"type": "error", "error": {"type": "invalid_request_error", "message": "bad model"}}
+    monkeypatch.setattr(llm_mod.httpx, "post", lambda url, **kw: _anthropic_resp(400, err))
+    with pytest.raises(llm_mod.LLMRequestError, match="bad model"):
+        p.complete("s", [{"role": "user", "content": "x"}])
+
+    monkeypatch.setattr(llm_mod.httpx, "post", lambda url, **kw: _anthropic_resp(
+        body={"stop_reason": "refusal", "stop_details": {"category": "cyber"}, "content": []}))
+    with pytest.raises(llm_mod.LLMRequestError, match="refusal"):
+        p.complete("s", [{"role": "user", "content": "x"}])
+
+    monkeypatch.setattr(llm_mod.httpx, "post", lambda url, **kw: _anthropic_resp(
+        body={"stop_reason": "max_tokens", "content": [{"type": "thinking", "thinking": ""}]}))
+    with pytest.raises(llm_mod.LLMRequestError, match="budget"):
+        p.complete("s", [{"role": "user", "content": "x"}])
+
+    def boom(url, **kw):
+        raise llm_mod.httpx.ConnectTimeout("t")
+
+    monkeypatch.setattr(llm_mod.httpx, "post", boom)
+    with pytest.raises(llm_mod.LLMRequestError, match="ConnectTimeout"):
+        p.complete("s", [{"role": "user", "content": "x"}])
+
+
+def test_anthropic_provider_optional_fields(monkeypatch):
+    from app.providers import llm as llm_mod
+
+    on = llm_mod.AnthropicProvider("k", "m")
+    assert on.payload("s", [], 10)["fallbacks"] == "default"
+    assert on.headers()["anthropic-beta"] == "server-side-fallback-2026-07-01"
+    off = llm_mod.AnthropicProvider("k", "m", effort="", fallbacks="")
+    assert "fallbacks" not in off.payload("s", [], 10) and "output_config" not in off.payload("s", [], 10)
+    assert "anthropic-beta" not in off.headers()

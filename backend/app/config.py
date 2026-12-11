@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     llm_provider: str = "none"  # none | anthropic | openai | opencode-go
     llm_model: str = ""
     anthropic_api_key: str = ""
+    # Claude: thinking effort (low|medium|high|xhigh|max; "" = model default) and the
+    # server-side refusal fallback mode ("default", or "" to disable).
+    llm_effort: str = "medium"
+    anthropic_fallbacks: str = "default"
     openai_api_key: str = ""
     # Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama ...)
     openai_base_url: str = "https://api.openai.com/v1"

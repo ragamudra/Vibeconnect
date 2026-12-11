@@ -41,6 +41,7 @@ Everything comes from environment variables (`.env`). See `.env.example`. **No k
 | `DATABASE_URL` | SQLAlchemy URL (SQLite by default) |
 | `SEARCH_PROVIDER` / `SEARCH_API_KEY` | `none` \| `tavily` \| `serper` \| `brave`, used for identity discovery and source collection |
 | `LLM_PROVIDER` / `LLM_MODEL` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `none` \| `anthropic` \| `openai` \| `opencode-go`, used for extraction and chat |
+| `LLM_EFFORT` / `ANTHROPIC_FALLBACKS` | Claude only: thinking effort (`low`…`max`, default `medium`; empty = model default) and the server-side refusal fallback (`default`, or empty to turn it off) |
 | `OPENCODE_API_KEY` / `OPENCODE_BASE_URL` / `OPENCODE_SESSION_ID` | OpenCode Go subscription (`LLM_PROVIDER=opencode-go`) |
 | `OPENAI_BASE_URL` | Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama) |
 | `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `local` (offline hashing embedder, default) \| `openai` (any OpenAI-compatible embeddings API) |
@@ -52,6 +53,32 @@ Everything comes from environment variables (`.env`). See `.env.example`. **No k
 | `CORS_ORIGINS` | Allowed frontend origins |
 
 ---
+
+### Recommended: Claude (Anthropic API)
+
+```env
+LLM_PROVIDER=anthropic
+ANTHROPIC_API_KEY=...            # keep it in .env / the environment, never in git
+LLM_MODEL=claude-sonnet-5-5      # default if empty
+LLM_EFFORT=medium                # low is cheaper for chat; high for harder extraction
+# Embeddings stay on any OpenAI-compatible endpoint, e.g. OpenCode Go:
+EMBEDDING_PROVIDER=openai
+EMBEDDING_BASE_URL=https://opencode.ai/inference/go/openai/v1
+EMBEDDING_MODEL=text-embedding-3-small
+EMBEDDING_API_KEY=...
+```
+
+The provider calls the Messages API with `anthropic-version: 2026-10-21` and sends no
+`temperature`/`top_p`/`top_k`, because that version rejects them. Current Claude models think
+adaptively and that thinking counts against `max_tokens`, so each call gets 8k tokens of extra
+headroom. API errors, refusals (`stop_reason: refusal`) and budget exhaustion raise
+`LLMRequestError` with the API's message. With `ANTHROPIC_FALLBACKS=default` the server-side
+refusal fallback beta is enabled.
+
+Live-run status (2026-12-11): with the seed's 14 URLs and no search provider, a `refresh`
+job fetched 8 pages (3 HTTP 502, 2 HTTP 403, 1 host blocked by the network), indexed 53
+chunks with OpenCode embeddings, and left extraction pending because no LLM key was available
+in that environment. The Claude extraction and chat run is still to be done.
 
 ### Example: OpenCode (OpenAI-compatible)
 
