@@ -1,13 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Claim, Entity, Evidence, Person, Relationship, Source
-from ..schemas import VisibilityIn
+from ..models import ResearchJob
+from ..schemas import AddSourceIn, VisibilityIn
 from ..services.access import can_write, current_user_id, load_person, visible_persons_query
 from ..services.graph import entity_detail, get_graph
-from ..services.research import run_research
+from ..services.research import add_source, create_job, job_payload, run_job
 
 router = APIRouter(prefix="/api/persons", tags=["persons"])
 
@@ -68,6 +69,29 @@ def entity(ref: str, entity_id: str, db: Session = Depends(get_db), user_id=Depe
     return detail
 
 
-@router.post("/{ref}/research")
-def research(ref: str, db: Session = Depends(get_db), user_id=Depends(current_user_id)):
-    return run_research(db, load_person(db, ref, user_id, write=True))
+@router.post("/{ref}/research", status_code=202)
+def research(ref: str, tasks: BackgroundTasks, db: Session = Depends(get_db), user_id=Depends(current_user_id)):
+    p = load_person(db, ref, user_id, write=True)
+    job, created = create_job(db, p, user_id, "full")
+    if created:
+        tasks.add_task(run_job, job.id)
+    return {**job_payload(job), "already_running": not created}
+
+
+@router.get("/{ref}/research/latest")
+def latest_job(ref: str, db: Session = Depends(get_db), user_id=Depends(current_user_id)):
+    p = load_person(db, ref, user_id)
+    job = db.scalar(select(ResearchJob).where(ResearchJob.person_id == p.id).order_by(ResearchJob.created_at.desc()))
+    return job_payload(job) if job else None
+
+
+@router.post("/{ref}/sources", status_code=202)
+def submit_source(ref: str, body: AddSourceIn, tasks: BackgroundTasks, db: Session = Depends(get_db),
+                  user_id=Depends(current_user_id)):
+    p = load_person(db, ref, user_id, write=True)
+    src = add_source(db, p, body.url, body.title, body.text, body.published_date)
+    job, created = create_job(db, p, user_id, "source", [src.id])
+    if created:
+        tasks.add_task(run_job, job.id)
+    return {"source_id": src.id, "fetch_status": src.fetch_status, "job": job_payload(job),
+            "queued_behind_running_job": not created}

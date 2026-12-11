@@ -79,7 +79,15 @@ class Source(Base):
     published_date: Mapped[str | None] = mapped_column(String(20), nullable=True)  # ISO date or partial (YYYY / YYYY-MM)
     retrieved_at: Mapped[datetime] = mapped_column(default=utcnow)
     retrieval_method: Mapped[str] = mapped_column(String(50), default="manual")  # manual, search_result, fetched
-    content: Mapped[str] = mapped_column(Text, default="")  # raw text, used for vector retrieval later
+    content: Mapped[str] = mapped_column(Text, default="")  # cleaned text, chunked for vector retrieval
+    fetch_status: Mapped[str] = mapped_column(String(30), default="not_fetched")  # not_fetched|fetched|failed|blocked|skipped|pasted
+    fetch_error: Mapped[str] = mapped_column(Text, default="")
+    fetched_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    # Did extraction find this page to be about the confirmed person? (unknown|yes|no)
+    about_person: Mapped[str] = mapped_column(String(10), default="unknown")
+    extraction_status: Mapped[str] = mapped_column(String(30), default="pending")  # pending|done|skipped|failed
+    extracted_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
 class Entity(Base):
@@ -129,6 +137,8 @@ class Claim(Base):
     topic: Mapped[str] = mapped_column(String(100), default="")
     text: Mapped[str] = mapped_column(Text)
     conflict_key: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    # When the statement was made / applies (ISO, partial allowed). Drives temporal analysis.
+    stated_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="unverified")
     confidence: Mapped[float] = mapped_column(Float, default=0.5)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
@@ -184,3 +194,36 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)  # structured answer: sections, citations
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class SourceChunk(Base):
+    """A passage of a source with its embedding, for vector retrieval.
+
+    Always queried with ``person_id`` so retrieval can never cross profiles.
+    """
+    __tablename__ = "source_chunks"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    person_id: Mapped[str] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    ordinal: Mapped[int] = mapped_column(default=0)
+    text: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list] = mapped_column(JSON, default=list)
+    embedding_model: Mapped[str] = mapped_column(String(80), default="")
+
+    source: Mapped[Source] = relationship()
+
+
+class ResearchJob(Base):
+    __tablename__ = "research_jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    person_id: Mapped[str] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    kind: Mapped[str] = mapped_column(String(30), default="full")  # full | source
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|running|done|failed
+    stage: Mapped[str] = mapped_column(String(40), default="")
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    log: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(nullable=True)

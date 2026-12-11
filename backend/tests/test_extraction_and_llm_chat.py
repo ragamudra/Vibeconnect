@@ -1,0 +1,205 @@
+import json
+
+from conftest import DEMO, H, make_person
+
+PAGE = ("Zara Okafor is the Chief Data Officer at Nimbus Bank, where she joined in 2021. "
+        "Before that, Zara Okafor co-founded Ledgerly, a fintech startup. "
+        "She holds 12 patents in fraud detection. "
+        "In a 2023 interview Zara Okafor said: \"Evaluation harnesses are the real moat for applied AI teams.\" "
+        "Okafor also spoke at DataConf 2022.")
+
+EXTRACTION = {
+    "about_person": "yes", "identity_reason": "Matches name and fintech career",
+    "entities": [
+        {"ref": "e1", "type": "Company", "name": "Nimbus Bank Ltd", "description": "Bank"},
+        {"ref": "e2", "type": "Company", "name": "Ledgerly", "description": "Fintech startup"},
+        {"ref": "e3", "type": "Event", "name": "DataConf 2022", "description": ""},
+        {"ref": "e4", "type": "Company", "name": "Hallucinated Corp", "description": ""},
+        {"ref": "e5", "type": "Spaceship", "name": "Bad type", "description": ""},
+    ],
+    "relationships": [
+        {"type": "WORKED_AT", "target": "e1", "label": "Chief Data Officer", "start_date": "2021",
+         "quote": "Zara Okafor is the Chief Data Officer at Nimbus Bank, where she joined in 2021.", "confidence": 0.95},
+        {"type": "co_founded", "target": "e2", "label": "Co-founder",
+         "quote": "Zara Okafor co-founded Ledgerly, a fintech startup", "confidence": 0.9},
+        {"type": "SPOKE_AT", "target": "e3", "start_date": "2022",
+         "quote": "Okafor also spoke at DataConf 2022.", "confidence": 0.8},
+        # Not in the text -> must be dropped
+        {"type": "WORKED_AT", "target": "e4", "quote": "Zara Okafor was CEO of Hallucinated Corp.", "confidence": 0.9},
+        {"type": "WORKED_AT", "target": "e5", "quote": "Zara Okafor is the Chief Data Officer at Nimbus Bank", "confidence": 0.9},
+    ],
+    "claims": [
+        {"kind": "documented_fact", "topic": "patents", "text": "Holds 12 patents in fraud detection.",
+         "fact_key": "patent_count", "quote": "She holds 12 patents in fraud detection.", "confidence": 0.8},
+        {"kind": "documented_fact", "topic": "awards", "text": "Won a Nobel prize.", "quote": "She won a Nobel prize."},
+    ],
+    "opinions": [
+        {"topic": "Evaluation harnesses", "summary": "Considers evaluation harnesses a key advantage for applied AI teams.",
+         "quote": "Evaluation harnesses are the real moat for applied AI teams.", "stated_date": "2023", "confidence": 0.8},
+        {"topic": "Remote work", "summary": "Loves remote work.", "quote": "I love remote work."},
+    ],
+}
+
+
+def _graph(client, pid, user):
+    g = client.get(f"/api/persons/{pid}/graph", headers=H(user)).json()
+    return {n["data"]["label"]: n["data"] for n in g["nodes"]}, g["edges"]
+
+
+def test_extraction_is_grounded_deduplicated_and_conflict_aware(client, fake_llm):
+    pid = make_person(client, "ex-owner", "Zara Okafor")
+    llm = fake_llm(lambda s, u: json.dumps(EXTRACTION))
+    client.post(f"/api/persons/{pid}/sources", headers=H("ex-owner"),
+                json={"url": "https://news.example/zara", "title": "Zara profile", "text": PAGE})
+    job = client.get(f"/api/persons/{pid}/research/latest", headers=H("ex-owner")).json()
+    assert job["status"] == "done", job
+    assert job["counts"]["dropped_items"] == 4  # 2 bad relationships, 1 bad claim, 1 bad opinion
+    # The prompt carries the person context and the document.
+    assert "TARGET PERSON" in llm.calls[0][1] and "Zara Okafor" in llm.calls[0][1]
+
+    nodes, edges = _graph(client, pid, "ex-owner")
+    assert {"Nimbus Bank Ltd", "Ledgerly", "DataConf 2022", "Evaluation harnesses"} <= set(nodes)
+    assert "Hallucinated Corp" not in nodes and "Bad type" not in nodes
+    types = sorted(e["data"]["type"] for e in edges)
+    assert types == ["CO_FOUNDED", "EXPRESSED_OPINION_ON", "SPOKE_AT", "WORKED_AT"]
+    assert all(e["data"]["status"] == "unverified" for e in edges)
+
+    evs = client.get(f"/api/persons/{pid}/evidence?subject_type=relationship", headers=H("ex-owner")).json()
+    assert evs and all(e["excerpt_is_verbatim"] and e["confidence"] <= 0.85 for e in evs)
+
+    # Second source: same employer under a variant name (dedupe) + a conflicting patent count.
+    second = dict(EXTRACTION, entities=[{"ref": "e1", "type": "Company", "name": "Nimbus Bank"}],
+                  relationships=[{"type": "WORKED_AT", "target": "e1", "quote": "Okafor runs data at Nimbus Bank today."}],
+                  claims=[{"kind": "reported_claim", "topic": "patents", "text": "Holds over 30 patents.",
+                           "fact_key": "patent_count", "quote": "She is named on over 30 patents."}],
+                  opinions=[])
+    fake_llm(lambda s, u: json.dumps(second))
+    client.post(f"/api/persons/{pid}/sources", headers=H("ex-owner"),
+                json={"url": "https://news.example/zara-2", "title": "Zara 2",
+                      "text": "Zara Okafor update. Okafor runs data at Nimbus Bank today. She is named on over 30 patents."})
+    nodes, edges = _graph(client, pid, "ex-owner")
+    assert sum(1 for n in nodes if n.startswith("Nimbus")) == 1
+    worked = [e for e in edges if e["data"]["type"] == "WORKED_AT"]
+    assert len(worked) == 1 and worked[0]["data"]["evidence_count"] == 2
+    claims = client.get(f"/api/persons/{pid}/claims", headers=H("ex-owner")).json()
+    assert len(claims["conflicts"]["patent_count"]) == 2
+    assert all(c["status"] == "disputed" for c in claims["claims"] if c["conflict_key"] == "patent_count")
+
+
+def test_namesake_sources_are_skipped(client, fake_llm):
+    pid = make_person(client, "ns-owner", "Lee Park")
+    fake_llm(lambda s, u: json.dumps({"about_person": "no", "identity_reason": "This Lee Park is a footballer",
+                                      "entities": [{"ref": "e1", "type": "Company", "name": "FC United"}],
+                                      "relationships": [{"type": "WORKED_AT", "target": "e1",
+                                                         "quote": "Lee Park signed for FC United last season."}]}))
+    client.post(f"/api/persons/{pid}/sources", headers=H("ns-owner"),
+                json={"url": "https://sport.example/lee", "text": "Lee Park signed for FC United last season. " * 3})
+    nodes, _ = _graph(client, pid, "ns-owner")
+    assert "FC United" not in nodes
+    src = [s for s in client.get(f"/api/persons/{pid}/sources", headers=H("ns-owner")).json()
+           if s["url"] == "https://sport.example/lee"][0]
+    assert src["about_person"] == "no" and src["extraction_status"] == "skipped"
+    # A page that never names the person is skipped before any LLM call.
+    llm = fake_llm(lambda s, u: "{}")
+    client.post(f"/api/persons/{pid}/sources", headers=H("ns-owner"),
+                json={"url": "https://other.example/x", "text": "An article about something unrelated entirely. " * 3})
+    assert llm.calls == []
+
+
+def test_bad_llm_output_fails_gracefully(client, fake_llm):
+    pid = make_person(client, "bad-owner", "Ines Duarte")
+    fake_llm(lambda s, u: "I cannot help with that")
+    client.post(f"/api/persons/{pid}/sources", headers=H("bad-owner"),
+                json={"url": "https://x.example/ines", "text": "Ines Duarte is an engineer at Foo. " * 4})
+    job = client.get(f"/api/persons/{pid}/research/latest", headers=H("bad-owner")).json()
+    assert job["status"] == "done" and job["counts"].get("extract_failed") == 1
+
+
+def test_full_research_job_fetches_and_extracts(client, fake_llm, fake_fetch, fake_search):
+    pid = make_person(client, "job-owner", "Mira Sol")
+    fake_search([{"url": "https://press.example/mira", "title": "Mira Sol joins Acme", "snippet": "Mira Sol"}])
+    fetcher = fake_fetch({"https://press.example/mira": "Mira Sol joined Acme Robotics as VP Engineering in 2020. " * 2})
+    fake_llm(lambda s, u: json.dumps({
+        "about_person": "yes", "entities": [{"ref": "e1", "type": "Company", "name": "Acme Robotics"}],
+        "relationships": [{"type": "WORKED_AT", "target": "e1", "label": "VP Engineering", "start_date": "2020",
+                           "quote": "Mira Sol joined Acme Robotics as VP Engineering in 2020."}],
+        "claims": [], "opinions": []}))
+    r = client.post(f"/api/persons/{pid}/research", headers=H("job-owner"))
+    assert r.status_code == 202
+    job = client.get(f"/api/persons/{pid}/research/latest", headers=H("job-owner")).json()
+    assert job["status"] == "done" and job["counts"]["fetched"] >= 1 and job["counts"]["relationships_created"] == 1
+    assert "https://press.example/mira" in fetcher.fetched
+    nodes, _ = _graph(client, pid, "job-owner")
+    assert "Acme Robotics" in nodes
+    # Only the owner may start research.
+    assert client.post(f"/api/persons/{pid}/research", headers=H("intruder")).status_code == 404
+
+
+def _ask(client, pid, user, q):
+    return client.post(f"/api/persons/{pid}/chat", headers=H(user), json={"question": q}).json()
+
+
+def test_llm_chat_is_verified(client, fake_llm):
+    pid = make_person(client, "chat-owner", "Zara Okafor")
+    fake_llm(lambda s, u: json.dumps(EXTRACTION))
+    client.post(f"/api/persons/{pid}/sources", headers=H("chat-owner"),
+                json={"url": "https://news.example/zara", "title": "Zara profile", "text": PAGE})
+
+    def responder(system, user):
+        assert "EVIDENCE" in user and "[O1]" in user
+        if "evaluation harnesses" in user.split("QUESTION:")[-1]:
+            assert "[P1]" in user  # relevant verbatim passage retrieved for the opinion question
+        if "plausible" in user:
+            return json.dumps({"sections": [
+                {"kind": "prediction", "text": "Could found another fintech.", "cite": ["F1"],
+                 "assumptions": ["Past co-founding suggests appetite for ventures"], "uncertainty": "Low: one source"},
+                {"kind": "prediction", "text": "Will become CEO.", "cite": ["F1"]},  # no assumptions -> dropped
+                {"kind": "documented_fact", "text": "She is 45.", "cite": ["F99"]},  # unknown id -> uncited -> dropped
+            ]})
+        if "complement" in user:
+            return json.dumps({"sections": [
+                {"kind": "ai_interpretation", "text": "She is an introvert, so pair her with an extrovert.", "cite": ["F1"]},
+                {"kind": "ai_interpretation", "text": "Her venture and data-leadership record suggests operators "
+                 "who own delivery would complement her.", "cite": ["F1", "F2"]}]})
+        # opinion question
+        return json.dumps({"sections": [
+            {"kind": "documented_fact", "text": "She says evaluation harnesses are the moat.", "cite": ["O1"]},
+            {"kind": "ai_interpretation", "text": "She probably dislikes benchmarks.", "cite": ["F1"]}]})
+
+    fake_llm(responder)
+    a = _ask(client, pid, "chat-owner", "What are three plausible career moves for Zara?")
+    assert a["mode"] == "llm" and a["question_type"] == "predictive"
+    preds = [s for s in a["sections"] if s["kind"] == "prediction"]
+    assert len(preds) == 1 and preds[0]["assumptions"] and preds[0]["uncertainty"]
+    assert len(a["warnings"]) == 2
+
+    a = _ask(client, pid, "chat-owner", "What working styles might complement Zara?")
+    texts = " ".join(s["text"] for s in a["sections"])
+    assert "introvert" not in texts and "operators" in texts
+
+    a = _ask(client, pid, "chat-owner", "What does Zara think about evaluation harnesses?")
+    assert [s["kind"] for s in a["sections"]] == ["reported_claim"]  # unreviewed -> downgraded; inference dropped
+    assert a["sections"][0]["citations"][0]["excerpt_is_verbatim"]
+
+
+def test_llm_failure_falls_back_to_retrieval(client, fake_llm):
+    def boom(s, u):
+        raise RuntimeError("provider down")
+    fake_llm(boom)
+    a = client.post(f"/api/persons/{DEMO}/chat", json={"question": "Which books did she write?"}).json()
+    assert a["mode"] == "retrieval" and a["sections"][0]["kind"] == "notice"
+    assert any(s["kind"] in ("reported_claim", "documented_fact") and s["citations"] for s in a["sections"])
+
+
+def test_opinions_without_llm_quote_sources(client, fake_llm):
+    pid = make_person(client, "op-owner", "Zara Okafor")
+    fake_llm(lambda s, u: json.dumps(EXTRACTION))
+    client.post(f"/api/persons/{pid}/sources", headers=H("op-owner"),
+                json={"url": "https://news.example/zara", "title": "Zara profile", "text": PAGE})
+    from app.providers.llm import set_llm_provider
+    set_llm_provider(None)
+    a = _ask(client, pid, "op-owner", "What does Zara think about evaluation harnesses?")
+    op = [s for s in a["sections"] if s["kind"] != "notice"]
+    assert op and "Evaluation harnesses" in op[0]["text"] and op[0]["citations"][0]["is_opinion"]
+    t = _ask(client, pid, "op-owner", "How has Zara's thinking evolved over time?")
+    assert any("2023" in s["text"] and "Stated view" in s["text"] for s in t["sections"])

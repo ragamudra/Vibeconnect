@@ -29,3 +29,10 @@ class ChatIn(BaseModel):
 
 class VisibilityIn(BaseModel):
     visibility: str
+
+
+class AddSourceIn(BaseModel):
+    url: str = Field(min_length=8, max_length=1000, pattern=r"^https?://")
+    title: str = ""
+    text: str = Field(default="", max_length=200_000)  # optional pasted document text
+    published_date: str | None = Field(default=None, pattern=r"^\d{4}(-\d{2}(-\d{2})?)?$")

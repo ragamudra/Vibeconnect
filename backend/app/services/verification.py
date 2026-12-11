@@ -1,30 +1,53 @@
 """Answer verification.
 
-Rules enforced on every chat answer before it is returned:
-* documented_fact / reported_claim sections MUST cite at least one source;
-  uncited ones are dropped (and a warning is returned).
-* a documented_fact whose citations are all unreviewed is downgraded to
-  reported_claim.
-* predictions and interpretations must be labelled as such (kind is kept).
+Rules enforced on every chat answer (LLM or retrieval) before it is returned:
+* Section kinds are restricted to the known set.
+* documented_fact / reported_claim / source_excerpt / ai_interpretation must cite
+  at least one source; uncited ones are dropped with a warning.
+* A documented_fact whose citations are all unreviewed is downgraded to
+  reported_claim (machine-read sources are not yet "documented").
+* predictions must state assumptions and uncertainty and cite evidence.
+* For opinion questions, statements must rest on the person's own words
+  (an opinion quote or a source passage), not on graph facts alone.
+* Relationship / working-style answers must not contain personality diagnoses.
 """
 from __future__ import annotations
 
-FACTUAL_KINDS = {"documented_fact", "reported_claim"}
-ALLOWED_KINDS = FACTUAL_KINDS | {"ai_interpretation", "prediction", "notice"}
+import re
+
+FACTUAL_KINDS = {"documented_fact", "reported_claim", "source_excerpt"}
+CITED_KINDS = FACTUAL_KINDS | {"ai_interpretation", "prediction"}
+ALLOWED_KINDS = CITED_KINDS | {"notice"}
+
+DIAGNOSIS = re.compile(
+    r"\b(mbti|myers.?briggs|enneagram|big five|ocean model|introvert\w*|extrovert\w*|extravert\w*|narcissis\w*|"
+    r"neurotic\w*|psychopath\w*|sociopath\w*|adhd|autis\w*|bipolar|disorder|personality type|"
+    r"insecure|emotionally unstable|type a personality|type b personality)\b", re.I)
 
 
-def verify_sections(sections: list[dict]) -> tuple[list[dict], list[str]]:
+def verify_sections(sections: list[dict], *, question_type: str = "factual") -> tuple[list[dict], list[str]]:
     out, warnings = [], []
     for s in sections:
         kind = s.get("kind")
-        if kind not in ALLOWED_KINDS:
-            warnings.append(f"Dropped section with unknown kind {kind!r}")
-            continue
+        text = str(s.get("text", "")).strip()
         cites = s.get("citations") or []
-        if kind in FACTUAL_KINDS and not cites:
-            warnings.append(f"Dropped uncited statement: {s.get('text', '')[:80]}")
+        if kind not in ALLOWED_KINDS or not text:
+            warnings.append(f"Dropped section with invalid kind/text {kind!r}")
+            continue
+        if kind in CITED_KINDS and not cites:
+            warnings.append(f"Dropped uncited statement: {text[:80]}")
+            continue
+        if kind == "prediction" and (not s.get("assumptions") or not str(s.get("uncertainty", "")).strip()):
+            warnings.append(f"Dropped prediction without assumptions/uncertainty: {text[:80]}")
+            continue
+        if question_type == "opinion" and kind in FACTUAL_KINDS | {"ai_interpretation"} and not any(
+                c.get("subject_type") == "passage" or c.get("is_opinion") for c in cites):
+            warnings.append(f"Dropped opinion statement not grounded in the person's own words: {text[:80]}")
+            continue
+        if question_type == "relationship" and DIAGNOSIS.search(text + " " + " ".join(s.get("assumptions") or [])):
+            warnings.append(f"Dropped personality-diagnosis language: {text[:80]}")
             continue
         if kind == "documented_fact" and not any(c.get("status") in ("verified", "corrected") for c in cites):
             s = {**s, "kind": "reported_claim"}
-        out.append(s)
+        out.append({**s, "text": text})
     return out, warnings

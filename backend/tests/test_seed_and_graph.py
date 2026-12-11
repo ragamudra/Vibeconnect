@@ -42,7 +42,7 @@ def test_evidence_has_full_provenance(client):
 
 def test_conflicting_claims_are_kept_and_flagged(client):
     data = client.get(f"/api/persons/{DEMO}/claims").json()
-    assert "patent_count" in data["conflicts"] and len(data["conflicts"]["patent_count"]) == 3
+    assert "patent_count" in data["conflicts"] and len(data["conflicts"]["patent_count"]) == 4
     patent = [c for c in data["claims"] if c["conflict_key"] == "patent_count"]
     assert all(c["status"] == "disputed" for c in patent)
 
@@ -58,3 +58,13 @@ def test_anonymous_cannot_review(client):
     ev = client.get(f"/api/persons/{DEMO}/evidence").json()[0]
     r = client.post(f"/api/persons/{DEMO}/evidence/{ev['id']}/review", json={"action": "approve"})
     assert r.status_code == 403
+
+
+def test_seed_has_verbatim_evidence_and_dated_opinion(client):
+    evs = client.get(f"/api/persons/{DEMO}/evidence").json()
+    verbatim = [e for e in evs if e["excerpt_is_verbatim"]]
+    assert len(verbatim) > 40
+    assert all(e["status"] == "unverified" for e in evs)  # nothing is pre-approved
+    claims = client.get(f"/api/persons/{DEMO}/claims").json()["claims"]
+    op = [c for c in claims if c["topic"] == "opinion"]
+    assert len(op) == 1 and "talk abstract" in op[0]["text"]

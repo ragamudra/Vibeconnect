@@ -32,3 +32,28 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def add_missing_columns(engine) -> list[str]:
+    """Tiny additive migration for SQLite dev databases: adds columns that exist
+    on models but not in the table. (Use Alembic once on Postgres.)"""
+    from sqlalchemy import inspect, text
+
+    added = []
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            existing = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in existing:
+                    continue
+                ddl_type = col.type.compile(dialect=engine.dialect)
+                default = ""
+                if col.default is not None and getattr(col.default, "is_scalar", False):
+                    v = col.default.arg
+                    default = f" DEFAULT {int(v) if isinstance(v, bool) else repr(v) if isinstance(v, str) else v}"
+                conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl_type}{default}'))
+                added.append(f"{table.name}.{col.name}")
+    return added

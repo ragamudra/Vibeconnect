@@ -53,7 +53,7 @@ def import_profile(db: Session, data: dict, owner_user_id: str | None = None) ->
     entities = {"@root": root}
     for e in data.get("entities", []):
         ent = Entity(person_id=person.id, type=e["type"], name=e["name"], description=e.get("description", ""),
-                     attributes=e.get("attributes", {}), confidence=e.get("confidence", 0.5))
+                     attributes={**e.get("attributes", {}), "origin": "seed"}, confidence=e.get("confidence", 0.5))
         db.add(ent)
         db.flush()
         entities[e["key"]] = ent
@@ -71,7 +71,8 @@ def import_profile(db: Session, data: dict, owner_user_id: str | None = None) ->
     for c in data.get("claims", []):
         claim = Claim(person_id=person.id, entity_id=entities[c["entity"]].id if c.get("entity") else root.id,
                       kind=c.get("kind", "reported_claim"), topic=c.get("topic", ""), text=c["text"],
-                      conflict_key=c.get("conflict_key"), confidence=c.get("confidence", 0.5))
+                      conflict_key=c.get("conflict_key"), stated_date=c.get("stated_date"),
+                      confidence=c.get("confidence", 0.5))
         db.add(claim)
         db.flush()
         add_evidence("claim", claim.id, c.get("evidence", []))

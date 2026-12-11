@@ -1,0 +1,84 @@
+"""Embedding providers for vector retrieval.
+
+* ``local`` (default): deterministic feature-hashing embedder (unigrams +
+  bigrams + character trigrams, sublinear TF, L2-normalised). No key, no
+  download, works offline. It is lexical, not semantic, but good enough for
+  passage retrieval on one person's sources.
+* ``openai``: text-embedding-3-small (or EMBEDDING_MODEL) via OPENAI_API_KEY.
+Falls back to ``local`` if the configured provider has no credentials.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+import re
+
+import httpx
+
+from ..config import get_settings
+
+log = logging.getLogger(__name__)
+_WORD = re.compile(r"[a-z0-9]+")
+_STOP = set("a an the of on at in to for and or is are was were be been has have had it its this that "
+            "with by from as about into than then so such".split())
+
+
+class Embedder:
+    name = "local-hash-512"
+    dim = 512
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        return [self._one(t) for t in texts]
+
+    def _one(self, text: str) -> list[float]:
+        vec = [0.0] * self.dim
+        words = [w for w in _WORD.findall(text.lower()) if w not in _STOP]
+        feats: dict[str, float] = {}
+        for i, w in enumerate(words):
+            feats[w] = feats.get(w, 0) + 1.0
+            if i:
+                bg = words[i - 1] + "_" + w
+                feats[bg] = feats.get(bg, 0) + 0.7
+            if len(w) > 4:
+                for j in range(len(w) - 2):
+                    tri = "#" + w[j:j + 3]
+                    feats[tri] = feats.get(tri, 0) + 0.15
+        for f, tf in feats.items():
+            h = int.from_bytes(hashlib.md5(f.encode()).digest()[:4], "little")
+            vec[h % self.dim] += (1 + math.log(tf)) * (1 if (h >> 31) & 1 else -1)
+        norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+        return [round(v / norm, 5) for v in vec]
+
+
+class OpenAIEmbedder(Embedder):
+    def __init__(self, api_key: str, model: str, base_url: str = "https://api.openai.com/v1"):
+        self.api_key, self.model = api_key, model or "text-embedding-3-small"
+        self.base_url = base_url.rstrip("/")
+        self.name = f"openai:{self.model}"
+
+    def embed(self, texts):
+        out = []
+        for i in range(0, len(texts), 64):
+            r = httpx.post(f"{self.base_url}/embeddings", timeout=60,
+                           headers={"Authorization": f"Bearer {self.api_key}"},
+                           json={"model": self.model, "input": texts[i:i + 64]})
+            r.raise_for_status()
+            out.extend(d["embedding"] for d in r.json()["data"])
+        return out
+
+
+def cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a)) or 1.0
+    nb = math.sqrt(sum(y * y for y in b)) or 1.0
+    return dot / (na * nb)
+
+
+def get_embedder() -> Embedder:
+    s = get_settings()
+    if s.embedding_provider.lower() == "openai" and s.openai_api_key:
+        return OpenAIEmbedder(s.openai_api_key, s.embedding_model, s.openai_base_url)
+    return Embedder()

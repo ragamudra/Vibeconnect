@@ -9,8 +9,9 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import chat, evidence, identity, persons
 from .config import get_settings
-from .db import Base, SessionLocal, engine
+from .db import Base, SessionLocal, add_missing_columns, engine
 from .models import ENTITY_TYPES, KNOWN_RELATIONSHIP_TYPES
+from .providers.embeddings import get_embedder
 from .providers.llm import get_llm_provider
 from .providers.search import get_search_provider
 from .seed.loader import seed_all
@@ -22,6 +23,10 @@ FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
+    if engine.url.get_backend_name() == "sqlite":
+        added = add_missing_columns(engine)
+        if added:
+            logging.getLogger(__name__).info("migrated columns: %s", added)
     if get_settings().seed_demo:
         with SessionLocal() as db:
             seed_all(db)
@@ -39,7 +44,8 @@ for r in (identity.router, persons.router, evidence.router, chat.router):
 def health():
     s, l = get_search_provider(), get_llm_provider()
     return {"status": "ok", "search": {"provider": s.name, "available": s.available},
-            "llm": {"provider": l.name, "available": l.available}}
+            "llm": {"provider": l.name, "available": l.available},
+            "embeddings": {"provider": get_embedder().name, "available": True}}
 
 
 @app.get("/api/meta")

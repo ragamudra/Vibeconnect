@@ -7,7 +7,8 @@ def _claims(client):
 
 def test_review_workflow_and_conflicts(client):
     patent = [c for c in _claims(client) if c["conflict_key"] == "patent_count"]
-    a, b, c = patent
+    assert len(patent) == 4
+    a, b, c = patent[:3]
     # Reject one alternative: the other two stay disputed (not silently resolved).
     client.post(f"/api/persons/{DEMO}/evidence/{a['evidence'][0]['id']}/review", headers=H("rev"),
                 json={"action": "reject", "note": "outdated"})
@@ -46,9 +47,14 @@ def test_chat_factual_answers_cite_sources(client):
     assert "4 matching" in factual[0]["text"]
 
 
-def test_chat_never_invents_opinions(client):
+def test_chat_opinions_come_only_from_quoted_sources(client):
     r = _ask(client, "What does Mathangi think about harness engineering?")
     assert r["question_type"] == "opinion"
+    stated = [s for s in r["sections"] if s["kind"] != "notice"]
+    assert stated and all(c["excerpt_is_verbatim"] for s in stated for c in s["citations"])
+    assert "Harness engineering gives you outcomes" in " ".join(c["excerpt"] for s in stated for c in s["citations"])
+    # A topic with no sourced statement gets an explicit "no sourced statement" notice, never a guess.
+    r = _ask(client, "What does Mathangi think about quantum computing?")
     assert [s["kind"] for s in r["sections"]] == ["notice"]
 
 
@@ -75,6 +81,9 @@ def test_verification_drops_uncited_facts():
     out, warnings = verify_sections([
         {"kind": "documented_fact", "text": "x", "citations": []},
         {"kind": "documented_fact", "text": "y", "citations": [{"status": "unverified"}]},
-        {"kind": "prediction", "text": "z", "citations": []},
+        {"kind": "prediction", "text": "z", "citations": [{"status": "unverified"}],
+         "assumptions": ["a"], "uncertainty": "low"},
+        {"kind": "prediction", "text": "no assumptions", "citations": [{"status": "unverified"}]},
+        {"kind": "notice", "text": "n", "citations": []},
     ])
-    assert [s["kind"] for s in out] == ["reported_claim", "prediction"] and warnings
+    assert [s["kind"] for s in out] == ["reported_claim", "prediction", "notice"] and len(warnings) == 2

@@ -41,7 +41,9 @@ def list_sources(ref: str, db: Session = Depends(get_db), user_id=Depends(curren
     p = load_person(db, ref, user_id)
     rows = db.scalars(select(Source).where(Source.person_id == p.id).order_by(Source.published_date.desc())).all()
     return [{"id": s.id, "url": s.url, "title": s.title, "publisher": s.publisher, "source_type": s.source_type,
-             "published_date": s.published_date, "retrieval_method": s.retrieval_method} for s in rows]
+             "published_date": s.published_date, "retrieval_method": s.retrieval_method,
+             "fetch_status": s.fetch_status, "fetch_error": s.fetch_error, "about_person": s.about_person,
+             "extraction_status": s.extraction_status, "has_text": bool(s.content)} for s in rows]
 
 
 @router.get("/claims")

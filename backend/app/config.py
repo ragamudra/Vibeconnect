@@ -20,6 +20,23 @@ class Settings(BaseSettings):
     llm_model: str = ""
     anthropic_api_key: str = ""
     openai_api_key: str = ""
+    # Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama ...)
+    openai_base_url: str = "https://api.openai.com/v1"
+
+    # Embeddings for vector retrieval: local (offline hashing, default) | openai
+    embedding_provider: str = "local"
+    embedding_model: str = ""
+
+    # Page fetching
+    fetch_timeout: float = 15.0
+    fetch_max_bytes: int = 3_000_000
+    fetch_respect_robots: bool = True
+    fetch_user_agent: str = "VibeConnectBot/0.2 (+research of public professional information)"
+
+    # Research pipeline limits
+    research_results_per_category: int = 5
+    research_max_sources: int = 40
+    extraction_max_chars: int = 24_000
 
     @property
     def cors_origin_list(self) -> list[str]:

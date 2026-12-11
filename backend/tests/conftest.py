@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+from app.providers.fetch import FetchResult, set_fetcher  # noqa: E402
+from app.providers.llm import LLMProvider, set_llm_provider  # noqa: E402
 from app.providers.search import SearchProvider, SearchResult, set_search_provider  # noqa: E402
 
 DEMO = "mathangi-sri-ramachandran"
@@ -47,3 +49,63 @@ def fake_search():
 
 def H(user):
     return {"X-User-Id": user}
+
+
+class FakeLLM(LLMProvider):
+    """Returns scripted replies; ``responder(system, user_text)`` -> str (JSON)."""
+    name = "fake"
+    available = True
+
+    def __init__(self, responder):
+        self.responder = responder
+        self.calls = []
+
+    def complete(self, system, messages, max_tokens=1024):
+        user = messages[-1]["content"]
+        self.calls.append((system, user))
+        return self.responder(system, user)
+
+
+class FakeFetcher:
+    def __init__(self, pages: dict[str, str]):
+        self.pages = pages
+        self.fetched = []
+
+    def fetch(self, url):
+        self.fetched.append(url)
+        if url in self.pages:
+            return FetchResult(url, "fetched", title="Fetched page", text=self.pages[url])
+        return FetchResult(url, "failed", error="HTTP 404")
+
+
+@pytest.fixture
+def fake_llm():
+    def _install(responder):
+        llm = FakeLLM(responder)
+        set_llm_provider(llm)
+        return llm
+    yield _install
+    set_llm_provider(None)
+
+
+@pytest.fixture
+def fake_fetch():
+    def _install(pages):
+        f = FakeFetcher(pages)
+        set_fetcher(f)
+        return f
+    yield _install
+    set_fetcher(None)
+
+
+def make_person(client, owner, name, snippet="", fake_search=None):
+    """Create a private person through the real onboarding flow."""
+    set_search_provider(FakeSearch([SearchResult(url=f"https://id.example/{name.replace(' ', '-')}",
+                                                 title=f"{name} profile", snippet=snippet or f"{name} profile")]))
+    try:
+        r = client.post("/api/identity/search", json={"name": name}, headers=H(owner)).json()
+        cand = next(c for c in r["candidates"] if c["kind"] == "web_result")
+        return client.post("/api/identity/confirm", headers=H(owner),
+                           json={"search_id": r["search_id"], "candidate_id": cand["id"]}).json()["person_id"]
+    finally:
+        set_search_provider(None)
