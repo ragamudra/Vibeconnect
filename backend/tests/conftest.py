@@ -8,6 +8,10 @@ import pytest
 _tmp = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["SEED_DEMO"] = "true"
+os.environ["OPEN_SIGNUP"] = "true"          # most tests use the owner flow; admin tests switch it off
+os.environ["ALLOW_DEMO_REVIEW"] = "true"
+os.environ["ADMIN_KEY"] = "test-admin-key"
+os.environ["CHAT_DAILY_LIMIT"] = "1000"
 os.environ["SEARCH_PROVIDER"] = "none"
 os.environ["LLM_PROVIDER"] = "none"
 os.environ["RAW_ARCHIVE_DIR"] = f"{_tmp}/raw"

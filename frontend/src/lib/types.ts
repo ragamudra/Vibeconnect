@@ -3,7 +3,7 @@ export type Status = "unverified" | "verified" | "disputed" | "rejected" | "corr
 export interface PersonSummary {
   id: string; slug: string; display_name: string; headline: string; summary: string; location: string;
   linkedin_url: string; aliases: string[]; visibility: "private" | "public_demo"; research_status: string;
-  root_entity_id: string; is_owner: boolean; can_edit: boolean;
+  root_entity_id: string; is_owner: boolean; can_edit: boolean; is_admin?: boolean;
   stats: { entities: number; entities_by_type: Record<string, number>; relationships: number; sources: number;
     claims: number; evidence_unreviewed: number; evidence_verified: number; disputed_claims: number };
 }
@@ -72,3 +72,17 @@ export interface AnswerSection { kind: SectionKind; text: string; citations: Evi
   assumptions?: string[]; uncertainty?: string }
 export interface ChatAnswer { conversation_id: string; question_type: string; mode: string;
   sections: AnswerSection[]; warnings: string[]; follow_ups?: string[] }
+
+// ---- admin ----
+export interface AdminProfile extends PersonSummary {
+  evidence: { unverified: number; verified: number; corrected: number; rejected: number };
+  research_cost: ProfileCost | null;
+  chat: { questions: number; questions_today: number; usd: number };
+  total_usd: number;
+  last_job: { status: string; created_at: string; finished_at: string | null } | null;
+}
+export interface MergeCard { id: string; name: string; type: string; links: number; aliases: string[]; quotes: EvidenceItem[] }
+export interface MergeSuggestion { reason: string; a: MergeCard; b: MergeCard }
+export interface AttentionOption { subject_type: string; id: string; text: string; date: string | null; quotes: EvidenceItem[] }
+export interface AttentionItem { kind: "conflict" | "weak_fact"; title: string; why: string;
+  subject_type?: string; id?: string; quotes?: EvidenceItem[]; options?: AttentionOption[] }

@@ -12,8 +12,16 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./vibeconnect.db"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     seed_demo: bool = False  # demo profile seed (hand-made data); opt-in, never needed for real profiles
-    # Allow any user to review evidence on public demo profiles (handy for local demos).
-    allow_demo_review: bool = True
+    # Allow any user to review evidence on public demo profiles (local demos only; off when published).
+    allow_demo_review: bool = False
+    # Admin access: whoever sends this key (X-Admin-Key) can create profiles, run research, review,
+    # merge, publish and see costs. Empty = nobody is admin. Lives only in .env.
+    admin_key: str = ""
+    # Let any visitor create and research their own private profiles (costs money). Off for a public site.
+    open_signup: bool = False
+    # Chat spend limits for visitors (admins are exempt): questions per visitor per day, and in total per day.
+    chat_daily_limit: int = 20
+    chat_global_daily_limit: int = 500
 
     search_provider: str = "none"  # none | tavily | serper | brave
     search_api_key: str = ""

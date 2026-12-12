@@ -41,7 +41,7 @@ export default function Overview() {
       {person.summary && <p className="lede">{person.summary}</p>}
       <div className="tiles">
         <Tile n={s.entities} label="Entities" /><Tile n={s.relationships} label="Relationships" />
-        <Tile n={s.sources} label="Sources" /><Tile n={s.evidence_unreviewed} label="To review" accent />
+        <Tile n={s.sources} label="Sources" />{person.is_admin && <Tile n={s.evidence_unreviewed} label="To review" accent />}
       </div>
       <div className="chips">
         {Object.entries(s.entities_by_type).map(([t, n]) => <TypeChip key={t} type={t} count={n} />)}
@@ -55,15 +55,12 @@ export default function Overview() {
       {s.disputed_claims > 0 && claims && (
         <section className="card">
           <h3>Conflicting information</h3>
-          <p className="muted small">Sources disagree. Vibe Connect keeps every version until a reviewer decides.</p>
+          <p className="muted small">Sources disagree. Every version is shown until a reviewer checks the sources.</p>
           {Object.entries(claims.conflicts).map(([key, ids]) => (
-            <ul key={key} className="conflict">
-              {ids.map((id) => { const c = claims.claims.find((x) => x.id === id)!; return (
-                <li key={id}><StatusBadge status={c.status} /> {c.text} <span className="muted small">— {c.evidence[0]?.source.publisher}</span></li>
-              ); })}
-            </ul>
+            <Conflict key={key} title={key.split(":").pop()!.replace(/_/g, " ")}
+              items={ids.map((id) => claims.claims.find((x) => x.id === id)!).filter(Boolean)} />
           ))}
-          <Link to="evidence?tab=conflicts" className="small">Review conflicts →</Link>
+          {person.is_admin && <Link to={`/admin/p/${person.slug}`} className="small">Review conflicts →</Link>}
         </section>
       )}
 
@@ -90,8 +87,8 @@ export default function Overview() {
         })}
       </div>
 
-      {person.can_edit && <ResearchPanel personRef={person.slug} onFinished={onResearchDone} />}
-      {person.is_owner && (
+      {person.can_edit && !person.is_admin && <ResearchPanel personRef={person.slug} onFinished={onResearchDone} />}
+      {person.is_owner && !person.is_admin && (
         <section className="card">
           <h3>Visibility</h3>
           <p className="small muted">{person.visibility === "private" ? "Only you can see this profile." : "Anyone can view this demo profile."}</p>
@@ -100,6 +97,22 @@ export default function Overview() {
       )}
       <p className="disclaimer">Built only from publicly available sources. Items marked <em>Unverified</em> have not yet been reviewed by a person. Nothing here is a personality assessment.</p>
     </main>
+  );
+}
+
+/** One disagreement: the registry/official value first, then a few versions; the rest on demand. */
+function Conflict({ title, items }: { title: string; items: Claim[] }) {
+  const [all, setAll] = useState(false);
+  const sorted = [...items].sort((a, b) => Number(b.evidence[0]?.source.url?.includes("patents.google") ?? 0) - Number(a.evidence[0]?.source.url?.includes("patents.google") ?? 0));
+  const shown = all ? sorted : sorted.slice(0, 3);
+  return (
+    <div className="conflict-group">
+      <b className="small">{title.charAt(0).toUpperCase() + title.slice(1)}</b> <span className="muted small">· {items.length} versions</span>
+      <ul className="conflict">
+        {shown.map((c) => <li key={c.id}><StatusBadge status={c.status} /> {c.text} <span className="muted small">— {c.evidence[0]?.source.publisher || c.evidence[0]?.source.title}</span></li>)}
+      </ul>
+      {items.length > 3 && <button className="link small muted" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${items.length}`}</button>}
+    </div>
   );
 }
 

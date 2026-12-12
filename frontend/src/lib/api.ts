@@ -9,6 +9,12 @@ export function userId(): string {
   return id;
 }
 
+// Admin key: kept only for this browser tab (sessionStorage), sent as X-Admin-Key. Never in code or URLs.
+const ADMIN = "vc_admin_key";
+export const adminKey = () => sessionStorage.getItem(ADMIN) ?? "";
+export const setAdminKey = (k: string) => sessionStorage.setItem(ADMIN, k);
+export const clearAdminKey = () => sessionStorage.removeItem(ADMIN);
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -16,9 +22,13 @@ export class ApiError extends Error {
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: { "Content-Type": "application/json", "X-User-Id": userId() },
+    headers: { "Content-Type": "application/json", "X-User-Id": userId(), ...(adminKey() ? { "X-Admin-Key": adminKey() } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (res.headers.get("X-Admin-Key-Invalid")) {   // stored key is wrong or locked out: forget it
+    clearAdminKey();
+    window.dispatchEvent(new Event("vc-admin"));
+  }
   if (!res.ok) {
     let msg = res.statusText;
     try {
@@ -34,4 +44,5 @@ export const api = {
   get: <T,>(p: string) => req<T>("GET", p),
   post: <T,>(p: string, b?: unknown) => req<T>("POST", p, b ?? {}),
   patch: <T,>(p: string, b?: unknown) => req<T>("PATCH", p, b ?? {}),
+  put: <T,>(p: string, b?: unknown) => req<T>("PUT", p, b ?? {}),
 };

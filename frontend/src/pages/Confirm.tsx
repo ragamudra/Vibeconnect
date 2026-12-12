@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, adminKey } from "../lib/api";
 import type { Candidate, IdentitySearchResult } from "../lib/types";
 import { Confidence } from "../components/Badges";
 import { ErrorBox } from "../components/Loader";
@@ -33,7 +33,8 @@ export default function Confirm() {
         search_id: data!.search_id, candidate_id: chosen.id, display_name: chosen.kind === "existing_profile" ? null : name,
         extra_evidence_candidate_ids: [...extra].filter((id) => id !== chosen.id),
       });
-      nav(`/p/${r.slug}`);
+      // Admins go straight to the profile's admin page: check name variations, then run research.
+      nav(adminKey() ? `/admin/p/${r.slug}` : `/p/${r.slug}`);
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   }
 

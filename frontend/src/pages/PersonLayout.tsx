@@ -11,7 +11,7 @@ const TABS = [
   { to: "", label: "Overview", icon: "◎" },
   { to: "graph", label: "Graph", icon: "⬡" },
   { to: "chat", label: "Ask", icon: "✦" },
-  { to: "evidence", label: "Evidence", icon: "❒" },
+  { to: "sources", label: "Sources", icon: "❒" },
 ];
 
 export default function PersonLayout() {
@@ -31,7 +31,10 @@ export default function PersonLayout() {
       <div className="person-head">
         <div className="avatar sm">{person.display_name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</div>
         <div className="grow"><h2>{person.display_name}</h2><p className="muted small">{person.headline}</p></div>
-        <span className={`badge vis-${person.visibility}`}>{person.visibility === "public_demo" ? "Public demo" : "Private"}</span>
+        {person.is_admin && <>
+          <span className={`badge vis-${person.visibility}`}>{person.visibility === "public_demo" ? "Published" : "Private"}</span>
+          <NavLink className="btn ghost sm" to={`/admin/p/${person.slug}`}>Review</NavLink>
+        </>}
       </div>
       <nav className="tabs" aria-label="Profile sections">
         {TABS.map((t) => (

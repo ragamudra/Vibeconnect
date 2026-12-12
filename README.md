@@ -214,6 +214,29 @@ Optional keys, all kept in `.env` only: `SEARCH_API_KEY` (Tavily), `YOUTUBE_API_
   It also downgrades "documented fact" to "reported claim" unless a person has verified the evidence. If the LLM fails or nothing passes, the answer falls back to retrieval.
 - **Without an LLM:** answers are composed from the graph, with opinions only from quoted statements, timelines that include dated statements, and verbatim source passages.
 
+## Admin panel and public access
+
+A published site has two kinds of visitor:
+
+- **Visitors** pick a published profile from the dropdown and see Overview, Graph, Ask and Sources
+  (a read-only list of the public sources). They cannot create profiles, run research or change data,
+  and never see costs. Chat is limited to `CHAT_DAILY_LIMIT` questions per visitor per day and
+  `CHAT_GLOBAL_DAILY_LIMIT` in total.
+- **Admins** sign in at `/admin` with `ADMIN_KEY` from `.env` (kept only for that browser tab). They see
+  every profile with its research and chat spend, and create profiles (`/new`). Each profile has one
+  admin page:
+  1. **Name variations**: the spellings research searches with (web and patent registry). Suggestions
+     come from the profile's own sources (e.g. the inventor form on a patent, "SRI R MATHANGI") and from
+     the name itself; the admin picks. Variants other than the main name are only searched together
+     with a known employer, so namesakes are not mixed in.
+  2. **Research**: run and watch research jobs, with cost.
+  3. **Publish** or unpublish.
+
+**Export a profile's sources** (the Sources tab) as Markdown, CSV and HTML, e.g. for a personal website:
+`.venv/bin/python backend/scripts/export_sources.py <slug>` writes `backend/data/exports/<slug>-sources.*`.
+
+Generate a key without printing it: `python -c "import secrets;print('ADMIN_KEY='+secrets.token_urlsafe(32))" >> .env`.
+
 ## Architecture
 
 ```

@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import chat, evidence, identity, persons
+from .api import admin, chat, evidence, identity, persons
 from .config import get_settings
 from .db import Base, SessionLocal, add_missing_columns, engine
 from .models import ENTITY_TYPES, KNOWN_RELATIONSHIP_TYPES
@@ -16,6 +16,7 @@ from .providers.llm import get_llm_provider
 from .providers.search import get_search_provider
 from .ontology import version as ontology_version
 from .ontology.normalize import apply_ontology_all
+from .services.access import AdminMiddleware
 from .seed.loader import seed_all
 
 logging.basicConfig(level=logging.INFO)
@@ -42,7 +43,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Vibe Connect API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origin_list, allow_credentials=False,
                    allow_methods=["*"], allow_headers=["*"])
-for r in (identity.router, persons.router, evidence.router, chat.router):
+app.add_middleware(AdminMiddleware)
+for r in (identity.router, persons.router, evidence.router, chat.router, admin.router):
     app.include_router(r)
 
 

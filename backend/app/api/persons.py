@@ -6,7 +6,7 @@ from ..db import get_db
 from ..models import Claim, Entity, Evidence, Person, Relationship, Source
 from ..models import ResearchJob
 from ..schemas import AddSourceIn, UploadIn, VisibilityIn
-from ..services.access import can_write, current_user_id, load_person, visible_persons_query
+from ..services.access import can_write, current_user_id, is_admin, load_person, visible_persons_query
 from ..services.graph import entity_detail, get_graph
 from ..services.research import add_source, add_upload, create_job, job_payload, run_job
 from ..services.uploads import UploadError, parse_upload
@@ -23,7 +23,7 @@ def person_summary(db: Session, p: Person, user_id: str | None) -> dict:
         "id": p.id, "slug": p.slug, "display_name": p.display_name, "headline": p.headline,
         "summary": p.summary, "location": p.location, "linkedin_url": p.linkedin_url, "aliases": p.aliases,
         "visibility": p.visibility, "research_status": p.research_status, "root_entity_id": p.root_entity_id,
-        "is_owner": user_id is not None and p.owner_user_id == user_id, "can_edit": can_write(p, user_id),
+        "is_owner": user_id is not None and p.owner_user_id == user_id, "can_edit": can_write(p, user_id), "is_admin": is_admin(),
         "stats": {"entities": sum(ents.values()), "entities_by_type": ents,
                   "relationships": count(Relationship, Relationship.status != "rejected"),
                   "sources": count(Source), "claims": count(Claim),
@@ -47,8 +47,8 @@ def get_person(ref: str, db: Session = Depends(get_db), user_id=Depends(current_
 @router.patch("/{ref}/visibility")
 def set_visibility(ref: str, body: VisibilityIn, db: Session = Depends(get_db), user_id=Depends(current_user_id)):
     p = load_person(db, ref, user_id)
-    if p.owner_user_id != user_id:
-        raise HTTPException(403, "Only the owner can change visibility")
+    if not can_write(p, user_id) or not (is_admin() or p.owner_user_id == user_id):
+        raise HTTPException(403, "Only an admin (or the owner, with open sign-up) can change visibility")
     if body.visibility not in ("private", "public_demo"):
         raise HTTPException(422, "visibility must be private or public_demo")
     p.visibility = body.visibility
