@@ -279,3 +279,34 @@ button.chip { cursor: pointer; min-height: 34px; }
 @media (max-width: 800px) { .graph-wrap.with-list .graph-canvas { right: 0; bottom: 45%; } .lens-list { top: 55%; width: auto; left: 0; border-left: 0; border-top: 1px solid var(--line); } .graph-wrap.with-list .fit { right: 10px; } }
 
 .lens-list .note { color: #9aa3c0; padding-left: 10px; border-left: 2px solid #2a3048; margin: 2px 0 4px; }
+
+.follow-ups { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px 8px; }
+.follow-ups .chip { font-size: 13px; }
+
+/* Conversational replies */
+.reply { line-height: 1.6; }
+.reply-p { margin: 0 0 10px; } .reply-p:last-of-type { margin-bottom: 4px; }
+.reply-p .gap { color: var(--muted); }
+.marks { white-space: nowrap; }
+.mark { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px;
+  margin-left: 3px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg2); color: var(--accent2);
+  font: 600 10.5px/1 inherit; vertical-align: super; cursor: pointer; }
+.mark.on, .mark:hover { background: var(--accent2); color: #0b0d14; border-color: var(--accent2); }
+.mark.more { color: var(--muted); } .mark.static { vertical-align: baseline; cursor: default; }
+.reply .tag { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; font-size: 10.5px; line-height: 17px;
+  vertical-align: 1px; background: #2a2140; color: #c3b8ff; } .reply .tag.warn { background: #3a2a10; color: var(--warn); }
+.reply-label { font-size: .78rem; color: #c3b8ff; background: #1d1833; border: 1px solid #2f2752; border-radius: 10px; padding: 6px 10px; margin-bottom: 10px; }
+.reply-arg { border-left: 3px solid var(--accent); padding-left: 12px; margin: 6px 0 10px; font-size: 1.02rem; }
+.reply-arg p { margin: 0 0 9px; }
+.reply-quote { margin: 6px 0 10px; padding-left: 12px; border-left: 3px solid var(--line); color: #c9cde0; font-style: italic; }
+.reply-pred { margin: 6px 0 10px; }
+.src-cards { margin-top: 8px; display: grid; gap: 6px; }
+.src-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.src-quote { margin-top: 4px; color: #c9cde0; }
+.src-all { background: none; border: 0; padding: 4px 0 0; color: var(--muted); font: inherit; font-size: .78rem; cursor: pointer; }
+.src-all:hover { color: var(--text); }
+.follow-ups .chip { white-space: normal; text-align: left; }
+.reply .cited { cursor: pointer; border-radius: 4px; transition: background .15s; }
+.reply .cited:hover { text-decoration: underline dotted #5c6488; text-underline-offset: 4px; }
+.reply .cited.on { background: rgba(61,214,198,.12); text-decoration: none; }
+.reply .cited:focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }

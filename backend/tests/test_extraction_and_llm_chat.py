@@ -1,4 +1,6 @@
 import json
+
+from app.db import SessionLocal
 import pytest
 
 from conftest import DEMO, H, make_person
@@ -177,7 +179,11 @@ def test_llm_chat_is_verified(client, fake_llm):
     preds = [s for s in a["sections"] if s["kind"] == "prediction"]
     assert len(preds) == 1 and preds[0]["assumptions"] and preds[0]["uncertainty"]
     assert len(a["warnings"]) == 2
-    assert a["usage"] == {}  # the fake reports no tokens; real providers report input/output/calls
+    assert "usage" not in a and "cost" not in a   # running costs never go to visitors...
+    from app.models import Message
+    with SessionLocal() as s:                      # ...but are stored with the answer for the admin area
+        stored = s.get(Message, a["message_id"]).payload
+        assert stored["usage"] == {} and stored["cost"]["usd"] == 0
 
     a = _ask(client, pid, "chat-owner", "What working styles might complement Zara?")
     texts = " ".join(s["text"] for s in a["sections"])

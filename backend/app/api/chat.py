@@ -6,7 +6,7 @@ from ..db import get_db
 from ..models import Conversation, Message
 from ..schemas import ChatIn
 from ..services.access import current_user_id, load_person
-from ..services.chat import ask
+from ..services.chat import ask, public_payload
 
 router = APIRouter(prefix="/api/persons/{ref}/chat", tags=["chat"])
 
@@ -26,4 +26,4 @@ def history(ref: str, db: Session = Depends(get_db), user_id=Depends(current_use
         return {"conversation_id": None, "messages": []}
     msgs = db.scalars(select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at)).all()
     return {"conversation_id": conv.id,
-            "messages": [{"id": m.id, "role": m.role, "content": m.content, "payload": m.payload} for m in msgs]}
+            "messages": [{"id": m.id, "role": m.role, "content": m.content, "payload": public_payload(m.payload)} for m in msgs]}

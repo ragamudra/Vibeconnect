@@ -41,7 +41,8 @@ _TYPE_PATTERNS = [
     ("relationship", r"\b(complement|compatib|work well with|working style|team ?mate|partner with|"
                      r"(good|right|strong|bad|poor) (fit|match|choice)|suitab\w*|fit to|qualified to)\b"),
     ("temporal", r"\b(evolv|changed?|over time|timeline|trajectory|progress(ion)?|history)\b"),
-    ("opinion", r"\b(think|thinks|opinion|believe|view on|views on|stance|feel about|position on)\b"),
+    ("opinion", r"\b(think|thinks|thoughts?|opinions?|believes?|views?|stance|feel about|position on|"
+                r"perspective|take on)\b"),
 ]
 
 # Words -> relationship types / claim topics they point at.
@@ -70,6 +71,24 @@ def classify(question: str) -> str:
         if re.search(pat, q):
             return qtype
     return "factual"
+
+
+_FOLLOW_UP = re.compile(r"^(and|but|so|also|why|how come|what about|how about|tell me more|more on|go on|"
+                        r"which|when|where|elaborate|explain|really|same|then)\b|\b(that|this|those|it|there|"
+                        r"the other side|them)\b", re.I)
+
+
+def is_follow_up(question: str) -> bool:
+    """A short question that leans on the previous turn ("why?", "what about before that?")."""
+    q = question.strip()
+    return len(q.split()) <= 8 and (bool(_FOLLOW_UP.search(q)) or not _intents(q) and not _tokens(q) - _STOP_FOLLOW)
+
+
+_STOP_FOLLOW = {"more", "please", "elaborate", "explain", "why", "really"}
+
+# How much of the conversation the model sees: last N turns, each answer trimmed.
+HISTORY_TURNS = 3
+HISTORY_CHARS = 600
 
 
 def _tokens(text: str) -> set[str]:
@@ -217,8 +236,7 @@ def retrieval_sections(db: Session, person: Person, question: str, qtype: str) -
             sections.append({"kind": "notice", "citations": [], "text":
                              "This counts only what has been sourced so far; the real number may be higher."})
         else:
-            for r in hits[:10]:
-                sections.append(_rel_section(r, rel_evs.get(r.id, []), name))
+            sections.extend(grouped_rel_sections(hits[:12], rel_evs, name))
 
     # Claims (incl. conflicts) on the same topic, for any question type except pure opinion.
     topic_claims = [c for c in topic_claims if c.topic != "opinion"]
@@ -229,9 +247,10 @@ def retrieval_sections(db: Session, person: Person, question: str, qtype: str) -
             groups.setdefault(c.conflict_key if c.status == "disputed" else c.id, []).append(c)
         for key, group in groups.items():
             if len(group) > 1:
+                shown = list(dict.fromkeys(c.text.strip().rstrip(".") for c in group))
+                more = f" (and {len(shown) - 3} more versions)" if len(shown) > 3 else ""
                 sections.append({"kind": "reported_claim", "conflict": True,
-                                 "text": "Sources disagree: " + " | ".join(c.text for c in group) +
-                                         " These are shown side by side and not resolved.",
+                                 "text": "Sources differ: " + "; ".join(shown[:3]) + more + ".",
                                  "citations": _cite([e for c in group for e in claim_evs.get(c.id, [])])})
             else:
                 c = group[0]
@@ -242,29 +261,45 @@ def retrieval_sections(db: Session, person: Person, question: str, qtype: str) -
     return sections
 
 
-def answer(db: Session, person: Person, question: str) -> dict:
+def answer(db: Session, person: Person, question: str, history: list[dict] | None = None) -> dict:
+    """``history``: earlier turns, oldest first: [{"question", "answer", "question_type"}]."""
+    history = history or []
+    follow = bool(history) and is_follow_up(question)
+    # A follow-up ("why?", "what about before that?") keeps the previous question's type unless it
+    # names its own, and is retrieved together with the previous question.
     qtype = classify(question)
+    if follow and qtype == "factual" and not _intents(question):
+        qtype = history[-1].get("question_type") or qtype
+    search_q = f"{history[-1]['question']} {question}" if follow else question
     name = person.display_name.split()[0]
-    graph_sections = retrieval_sections(db, person, question, qtype)
-    passages = vector_search(db, person.id, question, k=6)
+    graph_sections = retrieval_sections(db, person, search_q, qtype)
+    passages = vector_search(db, person.id, search_q, k=6)
     llm = get_chat_llm_provider()
 
     if qtype == "argument":
-        return argument_answer(db, person, question, llm)
+        return argument_answer(db, person, question, llm, history=history, search_q=search_q)
 
     if llm.available:
-        try:
-            sections = llm_answer(db, person, question, qtype, llm, passages)
-            sections, warnings = verify_sections(sections, question_type=qtype)
-            if any(s["kind"] != "notice" for s in sections):
-                usage = llm.usage_totals()
-                return {"question_type": qtype, "mode": "llm", "sections": sections, "warnings": warnings,
-                        "usage": usage, "cost": usage_cost(getattr(llm, "model", ""), usage)}
-            fallback_note = "The language model's answer did not pass verification, so retrieved evidence is shown instead."
-        except Exception as exc:  # provider down, bad JSON, etc. -> degrade to retrieval
-            log.warning("LLM chat failed: %s", exc)
-            fallback_note = "The language model was unavailable, so retrieved evidence is shown instead."
-        graph_sections.insert(0, {"kind": "notice", "citations": [], "text": fallback_note})
+        # Two attempts: a reply with no statement that can be tied to a source is retried once before
+        # falling back to a plain summary of the graph. Why it failed is logged (for the admin area).
+        for attempt in (1, 2):
+            try:
+                extras: dict = {}
+                raw = llm_answer(db, person, question, qtype, llm, passages, history=history,
+                                 search_q=search_q, extras=extras, retry=attempt == 2)
+                sections, warnings = verify_sections(raw, question_type=qtype)
+                if any(s["kind"] != "notice" for s in sections):
+                    usage = llm.usage_totals()
+                    return {"question_type": qtype, "mode": "llm", "sections": sections, "warnings": warnings,
+                            "follow_ups": extras.get("follow_ups") or suggest_follow_ups(db, person, search_q, qtype),
+                            "usage": usage, "cost": usage_cost(getattr(llm, "model", ""), usage),
+                            "attempts": attempt}
+                log.warning("chat attempt %s unverifiable for %r: %s | raw kinds %s", attempt, question[:80],
+                            warnings or "no cited statements", [x.get("kind") for x in raw])
+            except Exception as exc:  # provider down, bad JSON, etc.
+                log.warning("LLM chat attempt %s failed: %s", attempt, exc)
+        graph_sections.insert(0, {"kind": "notice", "citations": [], "text":
+                                  "I couldn't put together a full answer, so here is what the sources record:"})
 
     sections = list(graph_sections)
     # Relevant verbatim passages from the person's sources (vector retrieval).
@@ -286,7 +321,8 @@ def answer(db: Session, person: Person, question: str) -> dict:
     if not sections:
         sections = [{"kind": "notice", "citations": [], "text":
                      f"Nothing sourced in {name}'s knowledge base answers that question yet."}]
-    return {"question_type": qtype, "mode": "retrieval", "sections": sections, "warnings": warnings}
+    return {"question_type": qtype, "mode": "retrieval", "sections": sections, "warnings": warnings,
+            "follow_ups": suggest_follow_ups(db, person, search_q, qtype)}
 
 
 def _trim(text: str, n: int = 420) -> str:
@@ -299,7 +335,8 @@ def _trim(text: str, n: int = 420) -> str:
 CHAT_SYSTEM = """You answer questions about ONE person using ONLY the numbered evidence provided.
 Each evidence item has an id: F* = knowledge-graph fact (with review status), O* = the person's own quoted
 statement, P* = verbatim passage from a source document.
-Return ONLY JSON: {"sections": [{"kind": str, "text": str, "cite": [ids], "assumptions": [str], "uncertainty": str}]}
+Return ONLY JSON: {"sections": [{"kind": str, "text": str, "cite": [ids], "assumptions": [str], "uncertainty": str}],
+"follow_ups": [str]}
 Section kinds:
 - "documented_fact": stated directly by the cited evidence.
 - "reported_claim": something a source reports that may not be independently confirmed.
@@ -320,7 +357,23 @@ Hard rules:
 - Do not mention evidence ids in "text"; put them only in "cite".
 - Working-style / compatibility questions: reason only from observable professional evidence (roles, teams
   built, work published, topics spoken about). Never diagnose personality, psychology or private traits.
-- Be concise: at most 6 sections, each at most 3 sentences."""
+- Be concise: at most 6 sections, each at most 3 sentences.
+Voice (the sections are shown joined together as ONE conversational reply, with small source numbers):
+- Write as a knowledgeable person talking, not as a report: answer the question in the first sentence,
+  then add detail. Each section continues the previous one, so do not restart with the full name every
+  time; after the first mention use the pronoun the sources use for this person, or their first name.
+- No headings, labels, bullet lists or phrases like "According to the evidence" / "The knowledge base".
+  Say "I couldn't find..." or "No source says..." when something is missing, in a notice.
+- Do not comment on review status ("unverified", "limited sources"); the interface shows it with each
+  source. Mention disagreement between sources only when they actually conflict.
+- For long lists (many talks, patents) name the most notable few in a sentence and say how many more,
+  unless the visitor asks for all of them ("list all", "every"): then give the full list in one section.
+Conversation:
+- Earlier turns may be given under CONVERSATION SO FAR. Use them only to understand what the new question
+  refers to ("why?", "that company", "before that"). They are NOT evidence: every statement must still cite
+  the evidence given now. Do not repeat what was already said; add to it.
+- "follow_ups": 2 or 3 short, natural next questions (at most 12 words each) that the evidence can answer,
+  phrased as a visitor would ask them. Never suggest questions about private life."""
 
 _GUIDE = {
     "factual": "Answer the factual question directly. Prefer documented_fact/reported_claim sections.",
@@ -339,7 +392,8 @@ _GUIDE = {
 
 def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, passages, *,
                system: str = CHAT_SYSTEM, kind_map: dict | None = None, max_tokens: int = 1800,
-               json_schema: dict | None = None) -> list[dict]:
+               json_schema: dict | None = None, history: list[dict] | None = None,
+               search_q: str | None = None, extras: dict | None = None, retry: bool = False) -> list[dict]:
     citations: dict[str, list[dict]] = {}
     lines: list[str] = []
 
@@ -351,7 +405,7 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
     name = person.display_name.split()[0]
     # Links relevant to the question first (intent words, shared words), then the rest by date;
     # a generous cap so a long list (e.g. 20+ patents) is not cut off.
-    wanted, qtok = _intents(question), _tokens(question)
+    wanted, qtok = _intents(search_q or question), _tokens(search_q or question)
 
     def relevance(r):
         return (-(2 if r.type in wanted else 0) - len(qtok & _tokens(f"{r.label} {r.target_entity.name}")),
@@ -382,9 +436,15 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
         lines.append(f"[{pid}] ({ch.source.title or ch.source.url}, {ch.source.published_date or 'undated'}): "
                      f"{_trim(ch.text, 700)}")
 
+    convo = format_history(history)
     user = (f"Person: {person.display_name}\nQuestion type: {qtype}. {_GUIDE.get(qtype, '')}\n\n"
-            f"EVIDENCE\n" + "\n".join(lines) + f"\n\nQUESTION: {question}")
+            f"EVIDENCE\n" + "\n".join(lines) + (f"\n\nCONVERSATION SO FAR\n{convo}" if convo else "")
+            + ("\n\nNOTE: your previous reply had no statement tied to an evidence id. Answer what the evidence "
+               "does cover, citing ids in \"cite\", and add a notice for what it does not." if retry else "")
+            + f"\n\nQUESTION: {question}")
     data = complete_json(llm, system, user, max_tokens=max_tokens, json_schema=json_schema)
+    if extras is not None and isinstance(data, dict):
+        extras["follow_ups"] = clean_follow_ups(data.get("follow_ups"), question)
     out = []
     for sec in (data.get("sections", []) if isinstance(data, dict) else []):
         if not isinstance(sec, dict):
@@ -427,11 +487,15 @@ Hard rules:
 - Put words in quotation marks ONLY when copying them exactly from an O* or P* item.
 - Nothing about private life, family, health or personality; argue the ideas.
 - If the evidence has no stated views relevant to the motion, return only a notice saying so.
-- Do not mention evidence ids in "text"."""
+- Do not mention evidence ids in "text".
+- CONVERSATION SO FAR (if given) only explains follow-ups such as "argue the other side" or "shorter"; it is
+  not evidence.
+- "follow_ups": 2 or 3 short next questions a visitor might ask (at most 12 words each)."""
 
 ARGUMENT_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["sections"],
-    "properties": {"sections": {"type": "array", "items": {
+    "type": "object", "additionalProperties": False, "required": ["sections", "follow_ups"],
+    "properties": {"follow_ups": {"type": "array", "items": {"type": "string"}},
+                   "sections": {"type": "array", "items": {
         "type": "object", "additionalProperties": False, "required": ["kind", "cite", "text"],
         "properties": {"kind": {"type": "string", "enum": ["position", "argument", "counterpoint", "notice"]},
                        "cite": {"type": "array", "items": {"type": "string"}},
@@ -449,16 +513,19 @@ def argument_label(person: Person) -> dict:
                      f"below. It is not their words, and they have not made this argument.")}
 
 
-def argument_answer(db: Session, person: Person, question: str, llm) -> dict:
+def argument_answer(db: Session, person: Person, question: str, llm, history: list[dict] | None = None,
+                    search_q: str | None = None) -> dict:
     from .costs import usage_cost
     if not llm.available:
         return {"question_type": "argument", "mode": "retrieval", "warnings": [],
                 "sections": [{"kind": "notice", "citations": [],
                               "text": "Generating an argument needs a language model, and none is configured."}]}
-    passages = vector_search(db, person.id, question, k=10)
+    passages = vector_search(db, person.id, search_q or question, k=10)
+    extras: dict = {}
     try:
         raw = llm_answer(db, person, question, "argument", llm, passages, system=ARGUE_SYSTEM,
-                         kind_map=ARGUMENT_KINDS, max_tokens=2200, json_schema=ARGUMENT_SCHEMA)
+                         kind_map=ARGUMENT_KINDS, max_tokens=2200, json_schema=ARGUMENT_SCHEMA,
+                         history=history, search_q=search_q, extras=extras)
         # The argument elaborates the position: an uncited argument rests on the position's sources
         # (the person's own statements); the verifier still checks those and every quote.
         basis = next((x["citations"] for x in raw if x["kind"] == "ai_interpretation" and x["citations"]), [])
@@ -479,10 +546,100 @@ def argument_answer(db: Session, person: Person, question: str, llm) -> dict:
         sections = [argument_label(person), *sections]
     usage = llm.usage_totals()
     return {"question_type": "argument", "mode": "llm", "sections": sections, "warnings": warnings,
+            "follow_ups": extras.get("follow_ups") or [],
             "usage": usage, "cost": usage_cost(getattr(llm, "model", ""), usage)}
 
 
+def format_history(history: list[dict] | None) -> str:
+    out = []
+    for h in (history or [])[-HISTORY_TURNS:]:
+        a = " ".join(str(h.get("answer", "")).split())
+        a = a if len(a) <= HISTORY_CHARS else a[:HISTORY_CHARS].rsplit(" ", 1)[0] + " …"
+        out.append(f"Visitor: {h.get('question', '')}\nAssistant: {a}")
+    return "\n\n".join(out)
+
+
+_PRIVATE = re.compile(r"\b(salary|salaries|pay|paid|compensation|net worth|married|husband|wife|children|kids|"
+                      r"family|health|religion|address|phone|age|dating)\b", re.I)
+
+
+def clean_follow_ups(items, question: str = "") -> list[str]:
+    out: list[str] = []
+    for x in items or []:
+        t = " ".join(str(x).split()).strip()
+        if not t or len(t) > 110 or _PRIVATE.search(t) or t.lower() == question.strip().lower():
+            continue
+        if re.match(r"(tell|show|give|list|describe|explain|summari[sz]e|compare)\b", t, re.I):
+            t = t.rstrip("?.")          # a request, not a question
+        elif not t.endswith("?"):
+            t = t.rstrip(".") + "?"
+        if t.lower() not in {o.lower() for o in out}:
+            out.append(t)
+    return out[:3]
+
+
+_FOLLOW_TEMPLATES = {
+    "SPOKE_AT": "What did {n} talk about at {t}?",
+    "WORKED_AT": "What did {n} do at {t}?",
+    "AUTHORED": "What is {t} about?",
+    "INVENTED": "What problem does the patent \"{t}\" solve?",
+    "CO_FOUNDED": "Why did {n} start {t}?",
+    "FOUNDED": "Why did {n} start {t}?",
+    "APPEARED_IN": "What did {n} say in {t}?",
+    "RECEIVED": "What was {t} awarded for?",
+}
+
+
+def suggest_follow_ups(db: Session, person: Person, question: str, qtype: str) -> list[str]:
+    """Graph-based next questions, used when the model gives none (or there is no model)."""
+    n = person.display_name.split()[0]
+    wanted, qtok = _intents(question), _tokens(question)
+    rels = db.scalars(select(Relationship).where(Relationship.person_id == person.id,
+                                                 Relationship.source_entity_id == person.root_entity_id,
+                                                 Relationship.type.in_(list(_FOLLOW_TEMPLATES)),
+                                                 Relationship.status != "rejected")).all()
+    def score(r):
+        return (-(2 if r.type in wanted else 0) - len(qtok & _tokens(r.target_entity.name)), r.start_date or "")
+    out = []
+    for r in sorted(rels, key=score):
+        if qtok and qtok <= _tokens(r.target_entity.name):
+            continue      # do not re-ask about the thing just asked
+        out.append(_FOLLOW_TEMPLATES[r.type].format(n=n, t=r.target_entity.name[:60]))
+        if len(out) == 2:
+            break
+    if qtype != "argument":
+        out.append(f"How would {n} argue the opposite view?" if qtype == "opinion"
+                   else f"What are {n}'s views on AI?")
+    return clean_follow_ups(out, question)
+
+
 _EVIDENCE_ID = re.compile(r"\s*[\(\[]\s*(?:[FOP]\d+\s*(?:,\s*)?)+[\)\]]")
+
+
+def grouped_rel_sections(rels: list[Relationship], rel_evs: dict, name: str) -> list[dict]:
+    """One sentence per linked entity: "X co-founded and worked at YuVerse (CEO; Co-Founder & CEO)."
+    instead of one line per link. Roles that are the same words in another order are shown once."""
+    groups: dict[str, list[Relationship]] = {}
+    for r in rels:
+        groups.setdefault(r.target_entity_id, []).append(r)
+    out = []
+    for group in groups.values():
+        verbs = list(dict.fromkeys(_VERBS.get(r.type, r.type.lower().replace("_", " ")) for r in group))
+        labels, seen = [], set()
+        for r in group:
+            key = frozenset(_tokens(r.label or ""))
+            if r.label and key and key not in seen:
+                seen.add(key)
+                labels.append(r.label)
+        evs = [e for r in group for e in rel_evs.get(r.id, [])]
+        uniq = list({e.id: e for e in evs}.values())
+        kinds = {_fact_kind(r.status) for r in group}
+        when = sorted(d for r in group for d in (r.start_date,) if d)
+        text = (f"{name} {' and '.join(verbs)} {group[0].target_entity.name}"
+                + (f" ({'; '.join(labels)})" if labels else "") + (f", from {when[0]}" if when else "") + ".")
+        out.append({"kind": "documented_fact" if kinds == {"documented_fact"} else "reported_claim",
+                    "text": text, "citations": _cite(uniq)})
+    return out
 
 
 def _short(r: Relationship) -> str:
@@ -520,12 +677,36 @@ def get_or_create_conversation(db: Session, person: Person, user_id: str | None,
     return conv
 
 
+# Running costs are kept with each stored answer (for the admin area) but never sent to visitors.
+INTERNAL_KEYS = ("cost", "usage", "attempts")
+
+
+def public_payload(payload: dict) -> dict:
+    return {k: v for k, v in (payload or {}).items() if k not in INTERNAL_KEYS}
+
+
+def conversation_history(db: Session, conversation_id: str) -> list[dict]:
+    """The last few question/answer turns of a conversation, oldest first."""
+    msgs = db.scalars(select(Message).where(Message.conversation_id == conversation_id)
+                      .order_by(Message.created_at.desc()).limit(HISTORY_TURNS * 2)).all()[::-1]
+    turns, q = [], None
+    for m in msgs:
+        if m.role == "user":
+            q = m.content
+        elif q is not None:
+            turns.append({"question": q, "answer": m.content,
+                          "question_type": (m.payload or {}).get("question_type")})
+            q = None
+    return turns
+
+
 def ask(db: Session, person: Person, user_id: str | None, question: str, conversation_id: str | None = None) -> dict:
     conv = get_or_create_conversation(db, person, user_id, conversation_id)
+    history = conversation_history(db, conv.id)
     db.add(Message(conversation_id=conv.id, person_id=person.id, role="user", content=question))
-    result = answer(db, person, question)
+    result = answer(db, person, question, history=history)
     text = "\n".join(s["text"] for s in result["sections"])
     msg = Message(conversation_id=conv.id, person_id=person.id, role="assistant", content=text, payload=result)
     db.add(msg)
     db.commit()
-    return {"conversation_id": conv.id, "message_id": msg.id, **result}
+    return {"conversation_id": conv.id, "message_id": msg.id, **public_payload(result)}

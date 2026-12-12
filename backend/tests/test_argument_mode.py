@@ -93,3 +93,14 @@ def test_chat_context_includes_talk_titles_and_question_relevant_links(client, f
         first_fact = seen["user"].split("EVIDENCE\n", 1)[1].splitlines()[0]
         assert "spoke at" in first_fact     # question-relevant links come first
     db.close()
+
+
+def test_visitors_never_see_running_costs(client, fake_llm):
+    fake_llm(lambda system, user: json.dumps({"sections": [{"kind": "notice", "text": "ok", "cite": []}]}))
+    db, person = _person()
+    slug = person.slug
+    db.close()
+    r = client.post(f"/api/persons/{slug}/chat", json={"question": "What does she think about AI?"})
+    assert r.status_code == 200 and "cost" not in r.json() and "usage" not in r.json()
+    h = client.get(f"/api/persons/{slug}/chat/history").json()
+    assert all("cost" not in m["payload"] and "usage" not in m["payload"] for m in h["messages"])
