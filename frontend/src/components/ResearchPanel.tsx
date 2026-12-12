@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
-import type { Health, ResearchJob } from "../lib/types";
+import type { Health, JobCost, ProfileCost, ResearchJob } from "../lib/types";
+import { usd } from "../lib/format";
 import { ErrorBox } from "./Loader";
 
 const STAGES = ["collect", "fetch", "index", "extract"];
@@ -13,6 +14,10 @@ const COUNT_LABELS: Record<string, string> = {
   provider_text: "pages with search-provider text", provider_text_filled: "unreadable pages filled",
   fetch_provider_text: "used search-provider text", llm_calls: "LLM calls",
   llm_input_tokens: "LLM input tokens", llm_output_tokens: "LLM output tokens",
+  llm_cache_read_input_tokens: "cache-read tokens", llm_cache_creation_input_tokens: "cache-write tokens",
+  patent_bytes_scanned: "bytes scanned (patents)", youtube_api_calls: "YouTube lookups",
+  patent_families_stored: "patent families", patent_publications: "patent publications",
+  fetched_wayback: "pages from the Internet Archive",
 };
 
 function fileToBase64(file: File): Promise<string> {
@@ -103,6 +108,7 @@ export default function ResearchPanel({ personRef, onFinished }: { personRef: st
             <b className={`jobst jobst-${job.status}`}>{job.status}</b>{" "}
             {Object.entries(job.counts).filter(([, v]) => v).map(([k, v]) => `${v} ${COUNT_LABELS[k] ?? k.replace(/_/g, " ")}`).join(" · ")}
           </p>
+          {job.cost && <CostLine cost={job.cost} total={job.profile_cost} />}
           {job.error && <ErrorBox message={job.error} />}
           {job.log.length > 0 && <button className="cite-toggle" onClick={() => setShowLog(!showLog)}>{showLog ? "Hide" : "Show"} log ({job.log.length})</button>}
           {showLog && <ol className="joblog small">{job.log.map((l, i) => <li key={i}>{l}</li>)}</ol>}
@@ -130,6 +136,24 @@ export default function ResearchPanel({ personRef, onFinished }: { personRef: st
       </details>
       {err && <ErrorBox message={err} />}
     </section>
+  );
+}
+
+function CostLine({ cost, total }: { cost: JobCost; total?: ProfileCost }) {
+  const t = cost.llm.tokens;
+  const llm = cost.llm.priced ? usd(cost.llm.usd) : "not priced (local/free model)";
+  const parts = [
+    `LLM ${llm} (${cost.llm.model || "model"}: ${cost.llm_calls} calls, ${cost.llm_cache_hits} cached replies, ` +
+      `${(t.input / 1000).toFixed(0)}k in / ${(t.output / 1000).toFixed(0)}k out / ${(t.cache_read / 1000).toFixed(0)}k cache-read tokens)`,
+    `${cost.search_credits} search credits`,
+  ];
+  if (cost.bigquery_gb) parts.push(`patents ${cost.bigquery_gb} GB scanned (free tier; ${usd(cost.bigquery_usd_if_billed)} if billed)`);
+  if (cost.youtube_units) parts.push(`${cost.youtube_units} YouTube units (free)`);
+  return (
+    <p className="small costline" title="Estimate from list prices; search, BigQuery and YouTube use free-tier units">
+      <b>Estimated cost of this run: {usd(cost.usd)}</b> · {parts.join(" · ")}
+      {total && total.runs > 1 && <><br />All {total.runs} runs for this profile: <b>{usd(total.usd)}</b> · {total.search_credits} search credits · {total.bigquery_gb} GB BigQuery</>}
+    </p>
   );
 }
 

@@ -20,7 +20,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Claim, Conversation, Entity, Message, Person, Relationship
-from ..providers.llm import complete_json, get_llm_provider
+from ..providers.llm import complete_json, get_chat_llm_provider
+from .costs import usage_cost
 from .evidence import evidence_for
 from .graph import serialize_evidence
 from .vector_index import search as vector_search
@@ -136,7 +137,7 @@ def retrieval_sections(db: Session, person: Person, question: str, qtype: str) -
     root_rels = [r for r in rels if r.source_entity_id == person.root_entity_id and r.type != "STATED"]
     scored = sorted(((rel_score(r), r) for r in root_rels), key=lambda x: -x[0])
     hits = [r for s, r in scored if s > 0]
-    # Contextual hits: e.g. "talks at Analytics Vidhya" -> events organised by AV.
+    # Contextual hits: e.g. "talks at <organiser>" -> events organised by that organiser.
     other_tokens = qtokens - _tokens(" ".join(_INTENTS.values()))
     if other_tokens and intents:
         ctx_ids = {r.source_entity_id for r in rels
@@ -242,15 +243,16 @@ def answer(db: Session, person: Person, question: str) -> dict:
     name = person.display_name.split()[0]
     graph_sections = retrieval_sections(db, person, question, qtype)
     passages = vector_search(db, person.id, question, k=6)
-    llm = get_llm_provider()
+    llm = get_chat_llm_provider()
 
     if llm.available:
         try:
             sections = llm_answer(db, person, question, qtype, llm, passages)
             sections, warnings = verify_sections(sections, question_type=qtype)
             if any(s["kind"] != "notice" for s in sections):
+                usage = llm.usage_totals()
                 return {"question_type": qtype, "mode": "llm", "sections": sections, "warnings": warnings,
-                        "usage": llm.usage_totals()}
+                        "usage": usage, "cost": usage_cost(getattr(llm, "model", ""), usage)}
             fallback_note = "The language model's answer did not pass verification, so retrieved evidence is shown instead."
         except Exception as exc:  # provider down, bad JSON, etc. -> degrade to retrieval
             log.warning("LLM chat failed: %s", exc)

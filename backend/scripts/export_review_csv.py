@@ -22,7 +22,7 @@ from app.models import Claim, Entity, Evidence, Person, Relationship
 
 COLUMNS = ["item_type", "subject", "relation", "object", "object_type", "title_or_text", "start", "end",
            "kind", "stance", "fact_key", "status", "confidence", "origin", "quote", "quote_is_verbatim",
-           "source_title", "source_url", "item_id", "correct (Y/N)", "note"]
+           "source_title", "source_url", "created_at", "item_id", "correct (Y/N)", "note"]
 
 
 def rows_for(db, person: Person, only_extracted: bool):
@@ -41,7 +41,8 @@ def rows_for(db, person: Person, only_extracted: bool):
         quotes = evs.get(key) or [None]
         for ev in quotes:
             yield {**base, "quote": ev.excerpt if ev else "", "quote_is_verbatim": (ev.excerpt_is_verbatim if ev else ""),
-                   "source_title": ev.source.title if ev else "", "source_url": ev.source.url if ev else ""}
+                   "source_title": ev.source.title if ev else "", "source_url": ev.source.url if ev else "",
+                   "created_at": f"{(ev.created_at if ev else base.get('_created')):%Y-%m-%d %H:%M}" if (ev or base.get('_created')) else ""}
 
     for e in sorted(ents.values(), key=lambda e: (e.type, e.name.lower())):
         if e.id == root_id or e.type == "View" or (only_extracted and origin(e.attributes) == "seed"):

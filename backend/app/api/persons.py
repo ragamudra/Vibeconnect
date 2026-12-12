@@ -82,8 +82,13 @@ def research(ref: str, tasks: BackgroundTasks, db: Session = Depends(get_db), us
 @router.get("/{ref}/research/latest")
 def latest_job(ref: str, db: Session = Depends(get_db), user_id=Depends(current_user_id)):
     p = load_person(db, ref, user_id)
-    job = db.scalar(select(ResearchJob).where(ResearchJob.person_id == p.id).order_by(ResearchJob.created_at.desc()))
-    return job_payload(job) if job else None
+    jobs = db.scalars(select(ResearchJob).where(ResearchJob.person_id == p.id)
+                      .order_by(ResearchJob.created_at.desc())).all()
+    if not jobs:
+        return None
+    from ..services.costs import total_cost
+    payloads = [job_payload(j) for j in jobs]
+    return {**payloads[0], "profile_cost": total_cost([x["cost"] for x in payloads])}
 
 
 @router.post("/{ref}/sources", status_code=202)

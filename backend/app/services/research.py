@@ -61,7 +61,7 @@ CATEGORIES = {
 }
 ACTIVE = ("queued", "running")
 
-# Relationship types whose targets make good disambiguation anchors ("<name>" PhonePe).
+# Relationship types whose targets make good disambiguation anchors ("<name>" "<employer>").
 ANCHOR_REL_TYPES = ("WORKED_AT", "FOUNDED", "CO_FOUNDED", "AUTHORED", "STUDIED_AT")
 # Places the person spoke or taught: searched together with the name to find more talks/lectures.
 VENUE_REL_TYPES = ("TAUGHT_AT", "SPOKE_AT")
@@ -202,9 +202,12 @@ def add_upload(db: Session, person: Person, parsed, title: str = "") -> Source:
 
 
 def job_payload(job: ResearchJob) -> dict:
-    counts = {k: v for k, v in (job.counts or {}).items() if k != "source_ids"}
+    from .costs import job_cost
+    raw = job.counts or {}
+    counts = {k: v for k, v in raw.items() if k != "source_ids" and not k.startswith("_")}
     return {"id": job.id, "kind": job.kind, "status": job.status, "stage": job.stage,
             "progress": round(job.progress, 3), "counts": counts, "log": (job.log or [])[-40:],
+            "cost": job_cost(raw, get_settings().llm_model),
             "error": job.error, "created_at": job.created_at.isoformat(),
             "finished_at": job.finished_at.isoformat() if job.finished_at else None}
 
@@ -222,6 +225,10 @@ class _Ctx:
     def stage(self, name: str, progress: float):
         self.job.stage, self.job.progress = name, progress
         self.db.commit()
+
+    def meta(self, key: str, value) -> None:
+        """Non-numeric job facts (e.g. ``_llm_model``); keys start with "_" and are not shown as counts."""
+        self.job.counts = {**(self.job.counts or {}), key: value}
 
     def count(self, key: str, n: int = 1):
         c = dict(self.job.counts or {})
@@ -247,12 +254,18 @@ def run_job(job_id: str) -> None:
             from .attribution import recheck
             if (n := recheck(db, person)):
                 ctx.log(f"Attribution: rejected {n} stored quote(s) that describe someone else.")
-            if job.kind == "full":
-                _collect(ctx, person)
-                _patents(ctx, person)
+            done = _collect(ctx, person) if job.kind == "full" else set()
             _fetch(ctx, person, only)
             _index(ctx, person, only)
             _extract(ctx, person, only)
+            if job.kind == "full":
+                # Second pass: organisations and venues learned in this run give sharper searches
+                # (a new profile starts with none), then patents, which need known employers.
+                if _collect(ctx, person, skip=done):
+                    _fetch(ctx, person, only)
+                    _index(ctx, person, only)
+                    _extract(ctx, person, only)
+                _patents(ctx, person)
             person.research_status = "researched"
             job.status, job.stage, job.progress = "done", "done", 1.0
         except Exception as exc:  # keep the job record honest
@@ -269,21 +282,32 @@ def _sources(ctx: _Ctx, person: Person, only: set[str]):
     return ctx.db.scalars(q).all()
 
 
-def _collect(ctx: _Ctx, person: Person) -> None:
+def _collect(ctx: _Ctx, person: Person, skip: set[str] | None = None) -> set[str]:
+    """Run the search plan; returns the queries run. With ``skip``, only queries not yet run
+    (the second pass after extraction has added organisations and venues)."""
     ctx.stage("collect", 0.05)
     provider = get_search_provider()
     if not provider.available:
-        ctx.log("Search: no provider configured; using existing and user-submitted sources only.")
-        return
+        if skip is None:
+            ctx.log("Search: no provider configured; using existing and user-submitted sources only.")
+        return set()
     s = get_settings()
     total = ctx.db.scalar(select(func.count()).select_from(Source).where(Source.person_id == person.id)) or 0
     queries = build_queries(ctx.db, person, s.research_max_queries, s.research_max_anchors)
-    ctx.log(f"Search: {len(queries)} queries for {len(name_variants(person))} name variant(s).")
+    if skip is not None:
+        queries = [(c, q) for c, q in queries if q not in skip]
+        if not queries:
+            return set()
+        ctx.log(f"Search (second pass): {len(queries)} new queries from organisations and venues found so far.")
+    else:
+        ctx.log(f"Search: {len(queries)} queries for {len(name_variants(person))} name variant(s).")
+    ran: set[str] = set()
     for i, (cat, query) in enumerate(queries):
         if total >= s.research_max_sources:
             ctx.log(f"Search: reached the {s.research_max_sources}-source limit.")
             break
         added = 0
+        ran.add(query)
         ctx.count("search_queries")
         for r in provider.search(query, limit=s.research_results_per_category):
             existing = ctx.db.scalar(select(Source).where(Source.person_id == person.id, Source.url == r.url))
@@ -320,6 +344,7 @@ def _collect(ctx: _Ctx, person: Person) -> None:
         ctx.log(f"Search [{cat}] {query}: {added} new source(s).")
         ctx.stage("collect", 0.05 + 0.15 * (i + 1) / max(1, len(queries)))
     ctx.db.commit()
+    return ran
 
 
 def _patents(ctx: _Ctx, person: Person) -> None:
@@ -336,6 +361,7 @@ def _patents(ctx: _Ctx, person: Person) -> None:
         ctx.db.rollback()
         ctx.log(f"Patents: registry error ({exc.__class__.__name__}: {str(exc)[:200]}); skipped.")
         return
+    ctx.count("patent_bytes_scanned", r.bytes_processed)
     for k in ("publications", "families_stored", "granted_publications", "patents_created", "links_created",
               "rejected_name", "rejected_uncorroborated"):
         ctx.count(f"patent_{k}", getattr(r, k))
@@ -359,6 +385,7 @@ def _fetch(ctx: _Ctx, person: Person, only: set[str]) -> None:
         method = None
         if yt and youtube_id(src.url):
             r, method = fetch_youtube(src.url), YOUTUBE_METHOD
+            ctx.count("youtube_api_calls")
         else:
             r = fetcher.fetch(src.url)
             if r.status == "failed" and not (src.content and src.retrieval_method == PROVIDER_TEXT):
@@ -418,6 +445,7 @@ def _index(ctx: _Ctx, person: Person, only: set[str]) -> None:
 def _extract(ctx: _Ctx, person: Person, only: set[str]) -> None:
     ctx.stage("extract", 0.6)
     llm = get_llm_provider()
+    ctx.meta("_llm_model", getattr(llm, "model", ""))
     todo = [s for s in _sources(ctx, person, only) if s.content and s.extraction_status in ("pending", "failed")]
     if not llm.available:
         if todo:

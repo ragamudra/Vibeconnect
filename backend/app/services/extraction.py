@@ -129,7 +129,7 @@ def quote_in_text(quote: str, text_folded: str) -> bool:
 
 
 def norm_name(name: str) -> str:
-    n = _fold(name).replace("[", "").replace("]", "")  # "[24]7.ai" == "247.ai"
+    n = _fold(name).replace("[", "").replace("]", "")  # "[Acme]Labs" == "AcmeLabs" (brackets in brand names)
     n = _CORP_SUFFIX.sub(" ", n)
     return re.sub(r"[^a-z0-9]+", " ", n).strip()
 
@@ -165,7 +165,7 @@ def same_entity_name(a: str, b: str) -> bool:
     if len(ca) >= 6 and ca == cb:
         return True
     # Same words in another order once the qualifier is set aside:
-    # "India's Top 50 AI Leaders (AIM)" / "Top 50 AI leaders in India".
+    # "Country's Top 50 AI Leaders (Org)" / "Top 50 AI leaders in Country".
     core_a, core_b = _name_tokens(_core_name(a)), _name_tokens(_core_name(b))
     return len(core_a) >= 3 and core_a == core_b
 

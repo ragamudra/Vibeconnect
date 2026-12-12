@@ -332,3 +332,15 @@ def get_llm_provider(settings: Settings | None = None) -> LLMProvider:
 
 
 _go_session = ""
+
+
+def get_chat_llm_provider(settings: Settings | None = None) -> LLMProvider:
+    """Chat may use a stronger model than extraction (few calls, user-facing answers):
+    CHAT_LLM_MODEL / CHAT_LLM_EFFORT override LLM_MODEL / LLM_EFFORT for chat only."""
+    if _override is not None:
+        return _override
+    s = settings or get_settings()
+    if not (s.chat_llm_model or s.chat_llm_effort):
+        return get_llm_provider(s)
+    return get_llm_provider(s.model_copy(update={"llm_model": s.chat_llm_model or s.llm_model,
+                                                 "llm_effort": s.chat_llm_effort or s.llm_effort}))

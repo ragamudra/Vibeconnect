@@ -1,8 +1,8 @@
 """Attribution check: is a verbatim quote really about the profile subject?
 
 A quote can be word-for-word on the page and still describe someone else — for example a
-speaker page that pastes another speaker's bio after the subject's ("…She is a guest faculty…
-He is an IIT Bombay alumnus…"). The rule uses only what the page itself says; pronouns are
+speaker page that pastes another speaker's bio after the subject's ("…She teaches at Lumen
+Institute… He is a Kestrel University alumnus…"). The rule uses only what the page itself says; pronouns are
 never guessed from a name:
 
 * the page's pronoun for the person is the one the page uses right after naming them

@@ -60,7 +60,7 @@ def _iso(d) -> str | None:
 
 
 def name_tokens(name: str) -> list[str]:
-    """Lower-case word tokens of a name (registries write "RAMACHANDRAN, MATHANGI SRI" etc.)."""
+    """Lower-case word tokens of a name (registries write "MOREAU, INES LAURE" etc.)."""
     return [t for t in re.findall(r"[a-z0-9]+", (name or "").lower()) if len(t) >= 2]
 
 

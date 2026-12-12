@@ -119,7 +119,7 @@ relationship_types:
   ADVOCATES_FOR:    {from: Person, to: Topic, evidence: "promoter of / champions / advocates for"}
   HAS_EXPERTISE_IN: {from: Person, to: Skill, requires: explicit statement, replaces: [HAS_SKILL]}
   # between other entities
-  PART_OF:          {from: Organization, to: Organization, evidence: "subsidiary / division / India arm of"}
+  PART_OF:          {from: Organization, to: Organization, evidence: "subsidiary / division / regional arm of"}
   RENAMED_TO:       {from: Organization, to: Organization, attributes: [date],
                      evidence: "formerly / rebranded as / renamed"}
   PUBLISHED_BY:     {from: Book, to: Organization}

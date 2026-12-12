@@ -1,3 +1,4 @@
+import { usd } from "../lib/format";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import type { AnswerSection, ChatAnswer } from "../lib/types";
@@ -17,10 +18,10 @@ export default function Chat() {
   const end = useRef<HTMLDivElement>(null);
 
   const suggestions = [
-    `How many talks has ${first} given at Analytics Vidhya?`,
-    `Which books has ${first} written?`,
+    `What talks, panels and lectures has ${first} given?`,
+    `Which books or publications has ${first} written?`,
     `How many patents does ${first} have?`,
-    `What does ${first} think about harness engineering?`,
+    `What are ${first}'s views on the topics they speak about most?`,
     `How has ${first}'s career evolved?`,
     `What are three plausible career moves for ${first}?`,
   ];
@@ -74,7 +75,8 @@ export default function Chat() {
 function Answer({ a }: { a: ChatAnswer }) {
   return (
     <div className="bubble bot">
-      <div className="answer-meta small muted">{a.question_type} question · {a.mode === "llm" ? "LLM-assisted, verified" : "retrieval only"}</div>
+      <div className="answer-meta small muted">{a.question_type} question · {a.mode === "llm" ? "LLM-assisted, verified" : "retrieval only"}
+        {a.cost?.priced && <> · {a.cost.model} · ~{usd(a.cost.usd)}</>}</div>
       {a.sections.map((s, i) => <Section key={i} s={s} />)}
       {a.warnings?.length > 0 && <p className="small muted">Verifier removed {a.warnings.length} uncited statement(s).</p>}
     </div>

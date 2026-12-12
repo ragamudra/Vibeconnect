@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./vibeconnect.db"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
-    seed_demo: bool = True
+    seed_demo: bool = False  # demo profile seed (hand-made data); opt-in, never needed for real profiles
     # Allow any user to review evidence on public demo profiles (handy for local demos).
     allow_demo_review: bool = True
 
@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # Claude: thinking effort (low|medium|high|xhigh|max; "" = model default) and the
     # server-side refusal fallback mode ("default", or "" to disable).
     llm_effort: str = "medium"
+    # Optional: a different (usually stronger) model/effort for chat answers only.
+    chat_llm_model: str = ""
+    chat_llm_effort: str = ""
     anthropic_fallbacks: str = "default"
     openai_api_key: str = ""
     # Any OpenAI-compatible endpoint (OpenAI, OpenCode, OpenRouter, vLLM, Ollama ...)

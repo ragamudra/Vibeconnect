@@ -246,3 +246,5 @@ button.chip { cursor: pointer; min-height: 34px; }
 .sources .card { word-break: break-word; }
 .addsrc .upload { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line, #ddd); display: grid; gap: 6px; }
 .addsrc .upload input[type=file] { display: block; margin-top: 6px; max-width: 100%; }
+
+.costline { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: rgba(127,127,127,.08); }

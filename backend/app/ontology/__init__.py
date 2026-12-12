@@ -67,8 +67,8 @@ def compatible_types(t: str) -> set[str]:
     return {t}
 
 
-_EDU = re.compile(r"\b(university|universit[aéy]|college|school|institute of|institute|academy|iit|iim|nit|iiit|"
-                  r"polytechnic|faculty of)\b", re.I)
+_EDU = re.compile(r"\b(university|universit[aéy]|college|school|institute of|institute|academy|polytechnique|hochschule|"
+                  r"polytechnic|faculty of|business school|[a-z]*iit|iim|nit|mit|eth|epfl)\b", re.I)  # common acronyms
 _GOV = re.compile(r"\b(ministry|government|department of|commission|regulator|authority|reserve bank|"
                   r"municipal|parliament)\b", re.I)
 _NGO = re.compile(r"\b(foundation|charity|trust|ngo|non-profit|nonprofit)\b", re.I)

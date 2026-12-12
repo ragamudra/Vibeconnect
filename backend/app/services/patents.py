@@ -4,10 +4,10 @@
    contains every token of one of the person's name variants (results cached on disk).
 2. Identity check, record by record (never invent a patent for a namesake):
    * name: every token of the registry's inventor name belongs to the person's names; a single
-     initial must be the initial of one of those names ("SRI R MATHANGI" passes for a Ramachandran,
-     "SRI J MATHANGI" does not);
+     initial must be the initial of one of those names ("MOREAU L INES" passes for Ines Laure
+     Moreau, "MOREAU J INES" does not);
    * corroboration: an assignee is an organisation the person is already linked to (distinctive
-     name token, e.g. "24/7 CUSTOMER INC" ~ "[24]7.ai"), or a co-inventor is a person already in
+     name token, e.g. "24/7 CUSTOMER INC" ~ "[24]7.ai" after a rename), or a co-inventor is a person already in
      the graph. Co-inventors of corroborated patents then corroborate further patents, and a
      whole family is accepted when any member is corroborated.
    Rejected records are counted and logged, never stored.
@@ -42,8 +42,11 @@ CORROBORATING_REL_TYPES = ("WORKED_AT", "FOUNDED", "CO_FOUNDED", "ADVISED", "BOA
 GENERIC_ORG_WORDS = {
     "inc", "ltd", "llc", "llp", "plc", "corp", "corporation", "company", "co", "limited", "pvt", "private",
     "pte", "gmbh", "ag", "sa", "bv", "nv", "tbk", "pt", "the", "of", "and", "for", "technologies", "technology",
-    "tech", "systems", "solutions", "services", "group", "holdings", "global", "international", "india", "labs",
+    "tech", "systems", "solutions", "services", "group", "holdings", "global", "international", "labs",
     "lab", "ai", "data", "software", "digital", "university", "institute", "research", "bank", "national",
+    # country / region words say where, not which organisation
+    "india", "usa", "us", "uk", "america", "american", "europe", "european", "asia", "pacific", "china", "japan",
+    "germany", "france", "singapore", "australia", "canada", "brazil", "africa", "middle", "east", "emea", "apac",
 }
 
 
@@ -69,7 +72,7 @@ def _all_name_tokens(variants: list[str]) -> set[str]:
 
 
 def _typo_of(t: str, known: str) -> bool:
-    """A registry spelling slip of a long name part ("ramchandran" for "ramachandran")."""
+    """A registry spelling slip of a long name part ("moruea" for "moreau")."""
     return len(known) >= 6 and len(t) >= 5 and SequenceMatcher(None, t, known).ratio() >= 0.85
 
 

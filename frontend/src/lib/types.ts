@@ -17,7 +17,14 @@ export interface SourceRef {
 export interface ResearchJob {
   id: string; kind: string; status: "queued" | "running" | "done" | "failed"; stage: string; progress: number;
   counts: Record<string, number>; log: string[]; error: string; created_at: string; finished_at: string | null;
+  cost?: JobCost; profile_cost?: ProfileCost;
 }
+
+export interface LlmCost { model: string; priced: boolean; usd: number;
+  tokens: { input: number; output: number; cache_read: number; cache_write: number } }
+export interface JobCost { llm: LlmCost; llm_calls: number; llm_cache_hits: number; search_credits: number;
+  bigquery_gb: number; bigquery_usd_if_billed: number; youtube_units: number; usd: number }
+export interface ProfileCost { usd: number; search_credits: number; bigquery_gb: number; youtube_units: number; runs: number }
 
 export interface Health {
   search: { provider: string; available: boolean }; llm: { provider: string; available: boolean };
@@ -64,4 +71,4 @@ export type SectionKind = "documented_fact" | "reported_claim" | "source_excerpt
 export interface AnswerSection { kind: SectionKind; text: string; citations: EvidenceItem[]; conflict?: boolean;
   assumptions?: string[]; uncertainty?: string }
 export interface ChatAnswer { conversation_id: string; question_type: string; mode: string;
-  sections: AnswerSection[]; warnings: string[] }
+  sections: AnswerSection[]; warnings: string[]; cost?: LlmCost }

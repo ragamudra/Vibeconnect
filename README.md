@@ -195,9 +195,13 @@ Vibe Connect identifies itself honestly to Go: it sends `User-Agent: vibeconnect
 
 Optional keys, all kept in `.env` only: `SEARCH_API_KEY` (Tavily), `YOUTUBE_API_KEY`, and `GOOGLE_APPLICATION_CREDENTIALS` (path to a service-account file kept **outside** the repo, role *BigQuery Job User*) with `BQ_PROJECT_ID`. Each step is skipped cleanly when its key is missing. For cheap repeated runs, set `LLM_MODEL=claude-haiku-5-5` and `LLM_EFFORT=low`, which cost about $0.03 for a 25-page run.
 
+**New profiles:** a full run makes a second search pass with the organisations and venues found in the first pass, then runs the patent step last, so a profile with no seed data gets anchor searches and patent confirmation on its first run. The demo seed (`SEED_DEMO`) is off by default.
+
+**Costs in the app:** each research run shows an estimated cost (LLM tokens at list price, plus Tavily credits, BigQuery GB and YouTube units, which are free-tier units), along with a running total for the profile. Each chat answer shows its model and cost. Set `CHAT_LLM_MODEL` (and optionally `CHAT_LLM_EFFORT`) to answer chat with a different model from extraction.
+
 **Accuracy check (offline, not in the production path):** `cd backend && ../.venv/bin/python -m scripts.export_review_csv --person <slug> [--only-extracted]` writes one row per item and quote, with an empty "correct (Y/N)" column, to `backend/data/review/`.
 
-**Tests:** `cd backend && ../.venv/bin/python -m pytest -q` runs 111 tests. Tests never reach real external services: the registry, YouTube and the Internet Archive are disabled in `conftest.py`.
+**Tests:** `cd backend && ../.venv/bin/python -m pytest -q` runs 115 tests. Tests never reach real external services: the registry, YouTube and the Internet Archive are disabled in `conftest.py`.
 
 ## Chat (step 2)
 
