@@ -349,7 +349,14 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
                                                  Relationship.status != "rejected")).all()
     rel_evs = evidence_for(db, person.id, "relationship", [r.id for r in rels])
     name = person.display_name.split()[0]
-    for i, r in enumerate(sorted(rels, key=lambda r: (r.start_date or "", r.type))[:60], 1):
+    # Links relevant to the question first (intent words, shared words), then the rest by date;
+    # a generous cap so a long list (e.g. 20+ patents) is not cut off.
+    wanted, qtok = _intents(question), _tokens(question)
+
+    def relevance(r):
+        return (-(2 if r.type in wanted else 0) - len(qtok & _tokens(f"{r.label} {r.target_entity.name}")),
+                r.start_date or "", r.type)
+    for i, r in enumerate(sorted(rels, key=relevance)[:90], 1):
         fid = f"F{i}"
         citations[fid] = _cite(rel_evs.get(r.id, []))
         dates = f" [{r.start_date or '?'}–{r.end_date or ''}]" if (r.start_date or r.end_date) else ""
@@ -494,7 +501,9 @@ _VERBS = {"WORKED_AT": "worked at", "CO_FOUNDED": "co-founded", "FOUNDED": "foun
 
 def _rel_section(r: Relationship, evs, name: str) -> dict:
     verb = _VERBS.get(r.type, r.type.lower().replace("_", " "))
-    role = f" as {r.label}" if r.label and r.type == "WORKED_AT" else ""
+    role = (f" as {r.label}" if r.type == "WORKED_AT" else
+            f" with the talk \"{r.label}\"" if r.type == "SPOKE_AT" else
+            f" ({r.label})" if r.type in ("TAUGHT_AT", "APPEARED_IN", "RECEIVED") else "") if r.label else ""
     kind = _fact_kind(r.status)
     return {"kind": kind, "text": f"{name} {verb} {r.target_entity.name}{role}.",
             "citations": _cite(evs), "relationship_id": r.id}

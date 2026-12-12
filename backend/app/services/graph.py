@@ -31,12 +31,21 @@ def get_graph(db: Session, person: Person, include_rejected: bool = False, min_c
                        "is_root": e.id == person.root_entity_id}}
              for e in ents if keep(e) or e.id == person.root_entity_id]
     node_ids = {n["data"]["id"] for n in nodes}
+    titled_orgs = {r.target_entity_id for r in rels if r.type == "WORKED_AT" and r.label and keep(r)}
     edges = []
     for r in rels:
         if not (keep(r) and r.source_entity_id in node_ids and r.target_entity_id in node_ids):
             continue
         base = {"status": r.status, "confidence": r.confidence, "start_date": r.start_date,
                 "end_date": r.end_date, "evidence_count": rel_ev.get(r.id, 0)}
+        if r.type == "WORKED_AT" and not r.label:
+            # No job title: a plain Person -> Organization link, and none at all when the same
+            # organisation already has titled roles (it would only repeat them).
+            if r.target_entity_id in titled_orgs:
+                continue
+            edges.append({"data": {"id": r.id, "source": r.source_entity_id, "target": r.target_entity_id,
+                                   "type": r.type, "label": "", **base}})
+            continue
         if r.type == "WORKED_AT":
             # Ontology v1: each WORKED_AT record (one per title) is drawn as Person -> Role -> Organization.
             role_id = f"{ROLE_PREFIX}{r.id}"

@@ -73,3 +73,23 @@ def test_uncited_argument_inherits_the_positions_sources(client, fake_llm):
     arg = next(s for s in out["sections"] if s["kind"] == "simulated_argument")
     assert arg["citations"]
     db.close()
+
+
+def test_chat_context_includes_talk_titles_and_question_relevant_links(client, fake_llm):
+    seen = {}
+
+    def responder(system, user):
+        seen["user"] = user
+        return json.dumps({"sections": [{"kind": "notice", "text": "ok", "cite": []}]})
+    fake_llm(responder)
+    db, person = _person()
+    from app.models import Relationship
+    r = db.query(Relationship).filter(Relationship.person_id == person.id, Relationship.type == "SPOKE_AT").first()
+    if r is not None:
+        r.label = "Forecasting with Sparse Data"
+        db.commit()
+        chat.answer(db, person, "What talks has she given?")
+        assert 'with the talk "Forecasting with Sparse Data"' in seen["user"]
+        first_fact = seen["user"].split("EVIDENCE\n", 1)[1].splitlines()[0]
+        assert "spoke at" in first_fact     # question-relevant links come first
+    db.close()

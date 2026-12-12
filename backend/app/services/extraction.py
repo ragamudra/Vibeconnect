@@ -49,7 +49,7 @@ MIN_OPINION_CONFIDENCE = 0.6
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 _NAME_STOP = {"in", "of", "the", "and", "for", "a", "an", "at", "by", "on", "to"}
 _DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
-_CORP_SUFFIX = re.compile(r"\b(inc|ltd|limited|llc|llp|pvt|private|corp|corporation|co|plc|gmbh|the)\b\.?")
+_CORP_SUFFIX = re.compile(r"\b(inc|ltd|limited|llc|llp|pvt|private|corp|corporation|co|plc|gmbh|the|group)\b\.?")
 
 def _build_system_prompt() -> str:
     return """You extract structured, evidence-backed facts about ONE specific person from ONE source document.

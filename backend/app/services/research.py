@@ -254,6 +254,9 @@ def run_job(job_id: str) -> None:
             from .attribution import recheck
             if (n := recheck(db, person)):
                 ctx.log(f"Attribution: rejected {n} stored quote(s) that describe someone else.")
+            from .dedupe import dedupe
+            if (merged := dedupe(db, person)):
+                ctx.log(f"Duplicates merged: {', '.join(f'{d} -> {k}' for _, k, d in merged)}.")
             from .extraction import clean_talk_labels
             if (n := clean_talk_labels(db, person)):
                 ctx.log(f"Talk titles: cleared {n} label(s) that were roles or headings, not titles.")
