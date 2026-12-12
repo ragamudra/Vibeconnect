@@ -65,6 +65,9 @@ Rules:
   organisation is WORKED_WITH, never WORKED_AT. Use one WORKED_AT per job title. For WORKED_AT the
   "label" is the job title exactly as the document writes it ("Head of Data Science"); if the document
   gives no title, leave label empty — never put a description ("worked at", "left in 2020") there.
+  For SPOKE_AT the "label" is the talk, session or panel title exactly as the document writes it
+  ("Anthropomorphism in Conversational User Interfaces"); use one SPOKE_AT per talk; leave it empty
+  when no title is given — never put a role ("Speaker", "Panelist") there.
 - The TARGET PERSON block (name, headline, known associations) is ONLY for deciding whether the document is
   about this person. Never extract anything from it: every item must come from DOCUMENT TEXT.
 - Entities must be things the document names. If it mentions something without naming it (e.g. "my first
@@ -351,13 +354,19 @@ def _apply(db: Session, person: Person, source: Source, data: dict, folded: str,
             continue
         conf = _conf(r.get("confidence"), factor)
         label = str(r.get("label") or "")[:300]
+        if rtype == "SPOKE_AT":
+            label = talk_title(label, folded, person)
         q = select(Relationship).where(Relationship.person_id == person.id,
                                        Relationship.source_entity_id == src_ent.id,
                                        Relationship.target_entity_id == target.id, Relationship.type == rtype)
         rel = None
         for cand in db.scalars(q):
-            # One WORKED_AT per job title (a promotion is a second Role); other types: one link.
-            if rtype != "WORKED_AT" or not cand.label or not label or same_title(cand.label, label):
+            # One WORKED_AT per job title (a promotion is a second Role), one SPOKE_AT per talk;
+            # other types: one link. A SPOKE_AT labelled only with a role takes the first real title.
+            if rtype not in PER_TITLE_TYPES or not cand.label or not label or same_title(cand.label, label):
+                rel = cand
+                break
+            if rtype == "SPOKE_AT" and generic_talk_label(cand.label):
                 rel = cand
                 break
         if rel is None:
@@ -371,6 +380,8 @@ def _apply(db: Session, person: Person, source: Source, data: dict, folded: str,
         else:
             rel.start_date = rel.start_date or _clean_date(r.get("start_date"))
             rel.end_date = rel.end_date or _clean_date(r.get("end_date"))
+            if rtype == "SPOKE_AT" and label and generic_talk_label(rel.label):
+                rel.label = label  # the real talk title replaces "Speaker"
             rel.label = rel.label or label
             rel.confidence = max(rel.confidence, conf)
         add_ev("relationship", rel.id, quote, conf)
@@ -454,6 +465,37 @@ def _apply(db: Session, person: Person, source: Source, data: dict, folded: str,
 
     for eid in touched_entities:
         recompute_subject_status(db, person.id, "entity", eid)
+
+
+# Role words, not talk titles: a link labelled with one of these can take the real title later.
+GENERIC_TALK_LABELS = {"speaker", "panelist", "panellist", "keynote", "keynote speaker", "guest speaker",
+                       "moderator", "presenter", "speaker and panelist", "panel", "talk", "session",
+                       "tech talk", "power talk", "workshop", "fireside chat", "panel discussion", "masterclass",
+                       "keynote address", "keynote talk", "chief guest", "jury", "judge", "host", "speaker session"}
+PER_TITLE_TYPES = ("WORKED_AT", "SPOKE_AT")  # one link per job title / per talk
+
+
+def generic_talk_label(label: str) -> bool:
+    return norm_name(label) in GENERIC_TALK_LABELS or not label.strip()
+
+
+def talk_title(label: str, folded: str, person: Person | None = None) -> str:
+    """A talk title is kept only when the document contains it word for word (never invented),
+    is not a role or session-type word, and is not a page heading naming the person."""
+    if generic_talk_label(label) or (person is not None and mentions_person(person, label)):
+        return ""
+    return label if _fold(label).strip(" .\"'") in folded else ""
+
+
+def clean_talk_labels(db: Session, person: Person) -> int:
+    """Clear SPOKE_AT labels stored before the title rule (role words, headings with the name)."""
+    n = 0
+    for r in db.scalars(select(Relationship).where(Relationship.person_id == person.id,
+                                                   Relationship.type == "SPOKE_AT", Relationship.label != "")):
+        if generic_talk_label(r.label) or mentions_person(person, r.label):
+            r.label, n = "", n + 1
+    db.commit()
+    return n
 
 
 def _raw_conf(v) -> float:
