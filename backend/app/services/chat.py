@@ -30,9 +30,13 @@ from .verification import verify_sections
 
 log = logging.getLogger(__name__)
 
-QUESTION_TYPES = ["factual", "opinion", "temporal", "predictive", "relationship"]
+QUESTION_TYPES = ["factual", "opinion", "temporal", "predictive", "relationship", "argument"]
 
 _TYPE_PATTERNS = [
+    # Generate an argument in the person's style ("argue like her on X", "what would they say about Y").
+    ("argument", r"\b(argue|argument|debate|make (the|a) case|defend|rebut\w*|counter.?argu\w*|"
+                 r"devil'?s advocate|what would \w+ say|how would \w+ (respond|argue|answer|react|reply)|"
+                 r"in (her|his|their) (voice|words|style)|speak as|respond as|reply as|role.?play)\b"),
     ("predictive", r"\b(predict|future|next|plausible|likely|will she|will he|will they|career moves?)\b"),
     ("relationship", r"\b(complement|compatib|work well with|working style|team ?mate|partner with|"
                      r"(good|right|strong|bad|poor) (fit|match|choice)|suitab\w*|fit to|qualified to)\b"),
@@ -245,6 +249,9 @@ def answer(db: Session, person: Person, question: str) -> dict:
     passages = vector_search(db, person.id, question, k=6)
     llm = get_chat_llm_provider()
 
+    if qtype == "argument":
+        return argument_answer(db, person, question, llm)
+
     if llm.available:
         try:
             sections = llm_answer(db, person, question, qtype, llm, passages)
@@ -322,6 +329,7 @@ _GUIDE = {
                 "how views or focus evolved is an ai_interpretation.",
     "predictive": "Give at most three plausible possibilities as prediction sections, each with assumptions "
                   "and uncertainty. Ground each in cited evidence (career pattern, ventures, stated interests).",
+    "argument": "Write the simulated argument as instructed, grounded in the person's own stated views.",
     "relationship": "For fit/suitability questions, weigh relevant cited experience and also name gaps the "
                     "evidence does not cover; for working-style questions, describe professional styles that "
                     "could complement this person. Any judgement is an ai_interpretation grounded in cited, "
@@ -329,7 +337,9 @@ _GUIDE = {
 }
 
 
-def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, passages) -> list[dict]:
+def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, passages, *,
+               system: str = CHAT_SYSTEM, kind_map: dict | None = None, max_tokens: int = 1800,
+               json_schema: dict | None = None) -> list[dict]:
     citations: dict[str, list[dict]] = {}
     lines: list[str] = []
 
@@ -367,7 +377,7 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
 
     user = (f"Person: {person.display_name}\nQuestion type: {qtype}. {_GUIDE.get(qtype, '')}\n\n"
             f"EVIDENCE\n" + "\n".join(lines) + f"\n\nQUESTION: {question}")
-    data = complete_json(llm, CHAT_SYSTEM, user, max_tokens=1800)
+    data = complete_json(llm, system, user, max_tokens=max_tokens, json_schema=json_schema)
     out = []
     for sec in (data.get("sections", []) if isinstance(data, dict) else []):
         if not isinstance(sec, dict):
@@ -380,12 +390,89 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
                     seen.add(c["id"])
                     cites.append(c)
         text = _EVIDENCE_ID.sub("", str(sec.get("text", ""))).replace(" .", ".").strip()
-        item = {"kind": sec.get("kind"), "text": text[:1500], "citations": cites}
+        kind = kind_map.get(sec.get("kind"), "invalid") if kind_map is not None else sec.get("kind")
+        item = {"kind": kind, "text": text[:3000 if kind == "simulated_argument" else 1500], "citations": cites}
         if sec.get("kind") == "prediction":
             item["assumptions"] = [str(a)[:300] for a in (sec.get("assumptions") or []) if str(a).strip()][:5]
             item["uncertainty"] = str(sec.get("uncertainty", ""))[:300]
         out.append(item)
     return out
+
+
+# ---------------- argument mode ----------------
+
+ARGUE_SYSTEM = """You write a SIMULATED ARGUMENT in the style of ONE real person, built ONLY from the numbered
+evidence: O* = the person's own quoted statements, P* = verbatim source passages, F* = graph facts.
+Return ONLY JSON: {"sections": [{"kind": str, "text": str, "cite": [ids]}]}
+Section kinds, in this order:
+- "position": one or two sentences, third person: which side of the motion this person would most plausibly
+  take, judged from their own stated views. It may disagree with how the question frames the motion.
+- "argument": the argument itself, written in the FIRST PERSON as this person would make it: persuasive,
+  concrete, 3 to 5 short paragraphs separated by a blank line, at most 280 words. Every paragraph must
+  build on views or experience in the evidence; you may extend their stated reasoning to this motion.
+- "counterpoint": the strongest objection to their position and how they would answer it (first person,
+  at most 90 words).
+- "notice": optional; one sentence on what the evidence does not cover.
+Hard rules:
+- Cite at least one O* or P* item in every non-notice section; never cite ids that were not given.
+- Never invent facts, numbers, dates, employers, projects, events or personal experiences. Use only
+  experience the evidence states (roles, work, talks, books, patents).
+- Put words in quotation marks ONLY when copying them exactly from an O* or P* item.
+- Nothing about private life, family, health or personality; argue the ideas.
+- If the evidence has no stated views relevant to the motion, return only a notice saying so.
+- Do not mention evidence ids in "text"."""
+
+ARGUMENT_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["sections"],
+    "properties": {"sections": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["kind", "cite", "text"],
+        "properties": {"kind": {"type": "string", "enum": ["position", "argument", "counterpoint", "notice"]},
+                       "cite": {"type": "array", "items": {"type": "string"}},
+                       "text": {"type": "string"}}}}},
+}
+
+ARGUMENT_KINDS = {"position": "ai_interpretation", "argument": "simulated_argument",
+                  "counterpoint": "simulated_argument", "notice": "notice"}
+
+
+def argument_label(person: Person) -> dict:
+    """Fixed disclosure added by code (never by the model) to every simulated argument."""
+    return {"kind": "notice", "citations": [],
+            "text": (f"Simulated argument: generated by AI from {person.display_name}'s public statements cited "
+                     f"below. It is not their words, and they have not made this argument.")}
+
+
+def argument_answer(db: Session, person: Person, question: str, llm) -> dict:
+    from .costs import usage_cost
+    if not llm.available:
+        return {"question_type": "argument", "mode": "retrieval", "warnings": [],
+                "sections": [{"kind": "notice", "citations": [],
+                              "text": "Generating an argument needs a language model, and none is configured."}]}
+    passages = vector_search(db, person.id, question, k=10)
+    try:
+        raw = llm_answer(db, person, question, "argument", llm, passages, system=ARGUE_SYSTEM,
+                         kind_map=ARGUMENT_KINDS, max_tokens=2200, json_schema=ARGUMENT_SCHEMA)
+        # The argument elaborates the position: an uncited argument rests on the position's sources
+        # (the person's own statements); the verifier still checks those and every quote.
+        basis = next((x["citations"] for x in raw if x["kind"] == "ai_interpretation" and x["citations"]), [])
+        for x in raw:
+            if x["kind"] == "simulated_argument" and not x["citations"]:
+                x["citations"] = list(basis)
+    except Exception as exc:  # provider down, bad JSON
+        log.warning("argument generation failed: %s", exc)
+        raw = []
+    sections, warnings = verify_sections(raw, question_type="argument")
+    body = [s for s in sections if s["kind"] != "notice"]
+    if not any(s["kind"] == "simulated_argument" for s in body):
+        notes = [s for s in sections if s["kind"] == "notice"] or [{
+            "kind": "notice", "citations": [],
+            "text": "No argument could be grounded in this person's own stated views on this topic."}]
+        sections = notes
+    else:
+        sections = [argument_label(person), *sections]
+    usage = llm.usage_totals()
+    return {"question_type": "argument", "mode": "llm", "sections": sections, "warnings": warnings,
+            "usage": usage, "cost": usage_cost(getattr(llm, "model", ""), usage)}
 
 
 _EVIDENCE_ID = re.compile(r"\s*[\(\[]\s*(?:[FOP]\d+\s*(?:,\s*)?)+[\)\]]")

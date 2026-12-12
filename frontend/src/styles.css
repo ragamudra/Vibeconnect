@@ -248,3 +248,7 @@ button.chip { cursor: pointer; min-height: 34px; }
 .addsrc .upload input[type=file] { display: block; margin-top: 6px; max-width: 100%; }
 
 .costline { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: rgba(127,127,127,.08); }
+
+.kind-simulated_argument { background: #10302a; color: #6ee7c8; }
+.ans-simulated_argument { border-color: #6ee7c8; }
+.argtext { white-space: pre-line; }

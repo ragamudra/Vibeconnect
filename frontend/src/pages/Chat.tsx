@@ -22,6 +22,7 @@ export default function Chat() {
     `Which books or publications has ${first} written?`,
     `How many patents does ${first} have?`,
     `What are ${first}'s views on the topics they speak about most?`,
+    `Argue like ${first}: is AI more hype than value for enterprises?`,
     `How has ${first}'s career evolved?`,
     `What are three plausible career moves for ${first}?`,
   ];
@@ -88,7 +89,7 @@ function Section({ s }: { s: AnswerSection }) {
   return (
     <div className={`ans ans-${s.kind} ${s.conflict ? "ans-conflict" : ""}`}>
       <div className="row"><KindBadge kind={s.kind} />{s.conflict && <span className="badge status-disputed">Conflict</span>}</div>
-      <p>{s.kind === "source_excerpt" ? `“${s.text}”` : s.text}</p>
+      <p className={s.kind === "simulated_argument" ? "argtext" : undefined}>{s.kind === "source_excerpt" ? `“${s.text}”` : s.text}</p>
       {s.assumptions && s.assumptions.length > 0 && (
         <div className="assume small"><b>Assumptions</b><ul>{s.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></div>
       )}

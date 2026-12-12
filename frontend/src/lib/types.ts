@@ -67,7 +67,7 @@ export interface IdentitySearchResult {
     ambiguous: boolean; search_available: boolean };
 }
 
-export type SectionKind = "documented_fact" | "reported_claim" | "source_excerpt" | "ai_interpretation" | "prediction" | "notice";
+export type SectionKind = "documented_fact" | "reported_claim" | "source_excerpt" | "ai_interpretation" | "prediction" | "simulated_argument" | "notice";
 export interface AnswerSection { kind: SectionKind; text: string; citations: EvidenceItem[]; conflict?: boolean;
   assumptions?: string[]; uncertainty?: string }
 export interface ChatAnswer { conversation_id: string; question_type: string; mode: string;
