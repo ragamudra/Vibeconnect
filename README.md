@@ -28,7 +28,7 @@ cd frontend && npm install && npm run dev
 
 **Single-process mode:** run `npm run build` in `frontend/`. FastAPI then serves the built app at http://localhost:8000.
 
-**Tests:** `cd backend && pytest -q` runs 35 tests. LLM, search and page fetching are replaced by scripted fakes, so no keys or network are needed.
+**Tests:** `cd backend && pytest -q` runs 58 tests. LLM, search and page fetching are replaced by scripted fakes, so no keys or network are needed.
 
 On first start the database (`backend/vibeconnect.db`) is created and the demo profile is seeded. Delete the file to reset.
 
@@ -58,15 +58,25 @@ Everything comes from environment variables (`.env`). See `.env.example`. **No k
 
 ```env
 LLM_PROVIDER=anthropic
-ANTHROPIC_API_KEY=...            # keep it in .env / the environment, never in git
-LLM_MODEL=claude-sonnet-5-5      # default if empty
+ANTHROPIC_API_KEY=...            # .env only (git-ignored); never in code, commits or logs
+LLM_MODEL=                       # empty = claude-sonnet-5-5 ($2 / $10 per million tokens)
 LLM_EFFORT=medium                # low is cheaper for chat; high for harder extraction
-# Embeddings stay on any OpenAI-compatible endpoint, e.g. OpenCode Go:
-EMBEDDING_PROVIDER=openai
-EMBEDDING_BASE_URL=https://opencode.ai/inference/go/openai/v1
-EMBEDDING_MODEL=text-embedding-3-small
-EMBEDDING_API_KEY=...
+ANTHROPIC_FALLBACKS=default      # server-side refusal fallback (empty to turn off)
+EMBEDDING_PROVIDER=local         # offline, no key; good enough for one profile's ~50 passages
+# Optional: better retrieval through any OpenAI-compatible embeddings API, e.g. OpenCode Go
+# EMBEDDING_PROVIDER=openai
+# EMBEDDING_BASE_URL=https://opencode.ai/inference/go/openai/v1
+# EMBEDDING_MODEL=text-embedding-3-small
+# EMBEDDING_API_KEY=...
 ```
+
+Budget: one research run on the demo profile is about 8 calls and $0.20, and a chat answer is
+about 7k input / 0.4–1k output tokens (~$0.02). Research jobs report their token totals in the job
+counts (`llm_input_tokens`, `llm_output_tokens`, `llm_calls`) and log, and LLM chat answers include a
+`usage` field, so the cost of a run can be read off directly.
+
+If port 8000 is taken, run the backend on another port and point the dev server at it:
+`uvicorn app.main:app --reload --port 8001` and `VITE_API_TARGET=http://127.0.0.1:8001 npm run dev`.
 
 The provider calls the Messages API with `anthropic-version: 2026-10-21` and sends no
 `temperature`/`top_p`/`top_k`, because that version rejects them. Current Claude models think
@@ -97,6 +107,40 @@ and routes fit/suitability questions to the working-style rules (professional ev
 named, no personality assessment). Still worth reviewing by hand: WORKED_AT Citibank India rests on
 "has assisted different companies such as …" (confidence 0.7), and patent counts (20, 108, 100+)
 remain genuinely disputed.
+
+Live-run notes (2026-12-12, same configuration but `EMBEDDING_PROVIDER=local`). The `full` job
+fetched 9 of 14 pages (3 × HTTP 502, 2 × HTTP 403) and indexed 54 chunks. The Apress listing has
+only 161 characters of text and never names her, so the identity gate skipped it. Extraction made
+8 calls per run (~25k input / ~15k output tokens, ~$0.20); after the fixes below a clean run stored
+17 entities, 17 relationships (8 of them opinion links), 27 claims and 8 quoted opinions, with 169
+evidence excerpts. An independent re-check found every verbatim excerpt in its source text. Five chat
+questions cost ~$0.10 (36k input / 3.2k output tokens); every non-notice section was cited, nothing
+was labelled a documented fact (nothing is human-verified yet), interpretations and predictions were
+labelled, predictions stated assumptions and uncertainty, and no answer attributed an inferred view
+to her.
+
+Fixes from that run:
+- **Claims with different numbers are never merged.** Wording similarity alone had folded "20 patent
+  grants in …" into "over 100 patent grants in …" as extra evidence. Claims now merge only when their
+  wording, numbers and `fact_key` all match.
+- **One quote, one opinion.** The talk-abstract quote was stored a second time under a new topic
+  ("Agentic AI in enterprise"). A quote already stored as an opinion from the same source now becomes
+  extra evidence on that opinion, which also makes re-runs idempotent.
+- **Uncertain opinions are dropped.** An unquoted paragraph following her quote ("A multicultural
+  environment also opens up your horizon…") was stored as her opinion with the model's own confidence
+  at 0.4. Opinions below 0.6 model confidence are now discarded.
+- **Entity matching:** same words in another order, the same title with or without a subtitle or
+  parenthesised qualifier, and "[24]7.ai" = "247.ai" now match; names with different numbers ("Top 10"
+  vs "Top 50", "Summit 2019" vs "2023") never do. The extraction prompt forbids made-up descriptive
+  names ("Book on text mining").
+- **Personality-diagnosis filter** now also covers interpretations and predictions (including their
+  assumptions and uncertainty) for every question type, not only fit / working-style questions.
+
+Still for a human reviewer: "Citibank India" and "GE Capital" are kept as separate nodes from the
+seed's "Citibank" and "GE"; WORKED_AT Citibank India rests on "has assisted different companies such
+as …"; "Top AI leaders in India by the 3AI association" duplicates the seed's 3AI award. Chat wording
+slips seen once: a garbled date list ("March and December 2024 and 2022") and a past Yubi role listed
+without "former" in the fit answer.
 
 ### Example: OpenCode (OpenAI-compatible)
 
@@ -130,7 +174,8 @@ Vibe Connect identifies itself honestly to Go: it sends `User-Agent: vibeconnect
 4. **Extract:** an LLM turns each page into entities, relationships, claims and stated opinions. These code-level guards apply:
    - **Identity gate:** a page must name the person and must not be judged to be about a namesake. Otherwise it's skipped (`about_person = no`).
    - **Verbatim grounding:** every item must quote the page word for word. Items whose quote isn't found are dropped and counted.
-   - **Dedup and conflicts:** entities are matched within the person (for example "Nimbus Bank Ltd" and "Nimbus Bank"). Claims for the same fact with different values (same `fact_key`) become *disputed* side by side.
+   - **Dedup and conflicts:** entities are matched within the person (for example "Nimbus Bank Ltd" and "Nimbus Bank", or a title with and without its subtitle). Claims merge only when wording, numbers and `fact_key` agree; claims for the same fact with different values in the same period become *disputed* side by side. A quote already stored as an opinion is never stored twice.
+   - **Clear attribution:** opinions the model itself rates below 0.6 confidence are dropped.
    - **Review:** everything starts *unverified*, with confidence capped at 0.85.
 
 Without an LLM, steps 1–3 still run, so chat can quote real passages. Sources wait in *extraction pending* until an LLM is configured. A source can also be added by URL, or by pasting its text (transcripts, or pages the server can't fetch).
@@ -255,7 +300,6 @@ frontend/
 1. ✅ **Step 1:** data model, evidence engine, identity onboarding, graph UI, review workflow, retrieval-only chat, demo seed.
 2. ✅ **Step 2:** fetching, LLM extraction with verbatim grounding, vector retrieval, verified LLM chat, research jobs, user-submitted sources.
 3. **Next:**
-   - Run extraction live on the demo sources once an LLM is funded.
    - Bulk review tools (approve all evidence from one source).
    - Entity merge and split UI.
    - Graph timeline view.

@@ -229,3 +229,9 @@ def _extract(ctx: _Ctx, person: Person, only: set[str]) -> None:
         ctx.log(f"Extract {res.status}: {src.title or src.url} (+{res.relationships_created} links, "
                 f"+{res.claims_created} claims, +{res.opinions_created} opinions, {res.dropped_items} dropped){detail}")
         ctx.stage("extract", 0.6 + 0.4 * (i + 1) / max(1, len(todo)))
+    usage = llm.usage_totals()
+    if usage.get("calls"):
+        for k in ("input_tokens", "output_tokens", "calls"):
+            ctx.count(f"llm_{k}", usage.get(k, 0))
+        ctx.log(f"LLM usage: {usage.get('calls', 0)} call(s), {usage.get('input_tokens', 0)} input / "
+                f"{usage.get('output_tokens', 0)} output tokens.")

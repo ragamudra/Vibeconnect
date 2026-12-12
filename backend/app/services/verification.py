@@ -9,7 +9,8 @@ Rules enforced on every chat answer (LLM or retrieval) before it is returned:
 * predictions must state assumptions and uncertainty and cite evidence.
 * For opinion questions, statements must rest on the person's own words
   (an opinion quote or a source passage), not on graph facts alone.
-* Relationship / working-style answers must not contain personality diagnoses.
+* No personality diagnoses: checked on every section of relationship / working-style
+  answers, and on interpretations and predictions for all other question types.
 """
 from __future__ import annotations
 
@@ -44,7 +45,11 @@ def verify_sections(sections: list[dict], *, question_type: str = "factual") -> 
                 c.get("subject_type") == "passage" or c.get("is_opinion") for c in cites):
             warnings.append(f"Dropped opinion statement not grounded in the person's own words: {text[:80]}")
             continue
-        if question_type == "relationship" and DIAGNOSIS.search(text + " " + " ".join(s.get("assumptions") or [])):
+        # Fit/working-style answers are checked in full; for every other question type the
+        # model's own interpretations and predictions about the person are checked too.
+        judged = question_type == "relationship" or kind in ("ai_interpretation", "prediction")
+        if judged and DIAGNOSIS.search(" ".join([text, *(s.get("assumptions") or []),
+                                                  str(s.get("uncertainty", ""))])):
             warnings.append(f"Dropped personality-diagnosis language: {text[:80]}")
             continue
         if kind == "documented_fact" and not any(c.get("status") in ("verified", "corrected") for c in cites):

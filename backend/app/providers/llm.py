@@ -26,6 +26,19 @@ class LLMProvider:
     name = "none"
     available = False
 
+    def usage_totals(self) -> dict:
+        """Token usage summed over this instance's calls (empty if the provider doesn't report it)."""
+        return dict(getattr(self, "_usage_totals", {}))
+
+    def _record_usage(self, usage: dict) -> None:
+        totals = getattr(self, "_usage_totals", None)
+        if totals is None:
+            totals = self._usage_totals = {}
+        for k in ("input_tokens", "output_tokens"):
+            if isinstance(usage.get(k), int):
+                totals[k] = totals.get(k, 0) + usage[k]
+        totals["calls"] = totals.get("calls", 0) + 1
+
     def complete(self, system: str, messages: list[dict], max_tokens: int = 1024) -> str:
         raise LLMUnavailable("No LLM provider configured (set LLM_PROVIDER and its API key).")
 
@@ -88,6 +101,7 @@ class AnthropicProvider(LLMProvider):
             raise LLMRequestError(f"anthropic HTTP {r.status_code}: {msg[:300]}")
         data = r.json()
         self.last_usage = data.get("usage") or {}
+        self._record_usage(self.last_usage)
         stop = data.get("stop_reason")
         if stop == "refusal":
             cat = (data.get("stop_details") or {}).get("category")

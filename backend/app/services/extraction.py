@@ -13,6 +13,13 @@ Safeguards (enforced in code, not just in the prompt):
    linked with a conflict_key and shown as disputed, never auto-resolved.
 5. Opinions are only stored when the source quotes / directly attributes the
    view to the person; the stored text is the quote, plus a neutral summary.
+   Opinions the model itself is unsure about (confidence < MIN_OPINION_CONFIDENCE)
+   are dropped, and a quote already stored as an opinion from the same source is
+   attached to that opinion instead of creating a second one.
+6. Claims are merged only when their wording, numbers and fact slot all match, so
+   "20 patent grants" never becomes evidence for "over 100 patent grants".
+7. Entities are matched conservatively: same words in any order, or the same title
+   with/without a subtitle or parenthesised qualifier.
 """
 from __future__ import annotations
 
@@ -26,13 +33,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import ENTITY_TYPES, Claim, Entity, Person, Relationship, Source, utcnow
+from ..models import ENTITY_TYPES, Claim, Entity, Evidence, Person, Relationship, Source, utcnow
 from ..providers.llm import LLMProvider, LLMUnavailable, complete_json
 from .evidence import attach_evidence, recompute_subject_status
 
 log = logging.getLogger(__name__)
 
 MAX_CONFIDENCE = 0.85
+# Opinions are only stored when attribution is clear. The model's own confidence below this
+# means it isn't sure the person said it (e.g. an unquoted paragraph after a quote).
+MIN_OPINION_CONFIDENCE = 0.6
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+_NAME_STOP = {"in", "of", "the", "and", "for", "a", "an", "at", "by", "on", "to"}
 _DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 _REL_TYPE = re.compile(r"^[A-Z][A-Z_]{2,39}$")
 _CORP_SUFFIX = re.compile(r"\b(inc|ltd|limited|llc|llp|pvt|private|corp|corporation|co|plc|gmbh|the)\b\.?")
@@ -47,6 +59,8 @@ Rules:
 - Relationship types are UPPER_SNAKE_CASE. Prefer: WORKED_AT, FOUNDED, CO_FOUNDED, INVENTED, AUTHORED,
   PUBLISHED, SPOKE_AT, COLLABORATED_WITH, ASSOCIATED_WITH, TAUGHT_AT, STUDIED_AT, INTERVIEWED_BY, RECEIVED,
   ADVISED, INVESTED_IN, MEMBER_OF. Relationships go FROM the person TO the target entity.
+- Entities must be things the document names. If it mentions something without naming it (e.g. "my first
+  book"), do not create an entity or make up a descriptive name; state it as a claim instead.
 - Entity types must be one of: Person, Company, Product, Patent, Publication, Book, Interview, Event, Award,
   Institution, Idea, Skill.
 - claims: atomic factual statements about the person (counts, roles, dates, achievements). kind is
@@ -100,9 +114,49 @@ def quote_in_text(quote: str, text_folded: str) -> bool:
 
 
 def norm_name(name: str) -> str:
-    n = _fold(name)
+    n = _fold(name).replace("[", "").replace("]", "")  # "[24]7.ai" == "247.ai"
     n = _CORP_SUFFIX.sub(" ", n)
     return re.sub(r"[^a-z0-9]+", " ", n).strip()
+
+
+def _name_tokens(name: str) -> frozenset[str]:
+    return frozenset(t for t in norm_name(name).split() if len(t) > 1 and t not in _NAME_STOP)
+
+
+def _core_name(name: str) -> str:
+    """Name without a subtitle (after ':') or a parenthesised qualifier."""
+    core = re.sub(r"\([^)]*\)", " ", name.split(":", 1)[0])
+    return norm_name(core)
+
+
+def same_entity_name(a: str, b: str) -> bool:
+    """Conservative name matching for entities of a compatible type within one person.
+
+    Matches exact normalised names, near-identical spellings, the same words in another
+    order ("AIM top 10 data scientists" / "Top 10 Data Scientists (AIM)") and the same
+    title with or without a subtitle or qualifier ("Capitalizing Data Science: A Guide…").
+    """
+    na, nb = norm_name(a), norm_name(b)
+    if not na or not nb:
+        return False
+    if sorted(numbers_in(na)) != sorted(numbers_in(nb)):
+        return False  # "Top 10 …" vs "Top 50 …", "Summit 2019" vs "Summit 2023"
+    if na == nb or (min(len(na), len(nb)) >= 6 and SequenceMatcher(None, na, nb).ratio() >= 0.92):
+        return True
+    ta, tb = _name_tokens(a), _name_tokens(b)
+    if len(ta) >= 2 and ta == tb:
+        return True
+    ca, cb = _core_name(a), _core_name(b)
+    if len(ca) >= 6 and ca == cb:
+        return True
+    # Same words in another order once the qualifier is set aside:
+    # "India's Top 50 AI Leaders (AIM)" / "Top 50 AI leaders in India".
+    core_a, core_b = _name_tokens(_core_name(a)), _name_tokens(_core_name(b))
+    return len(core_a) >= 3 and core_a == core_b
+
+
+def numbers_in(text: str) -> list[str]:
+    return [n.replace(",", "") for n in _NUMBER.findall(text or "")]
 
 
 def mentions_person(person: Person, text: str) -> bool:
@@ -140,8 +194,7 @@ def find_or_create_entity(db: Session, person: Person, etype: str, name: str, de
         | ({"Book", "Publication"} if etype in ("Book", "Publication") else set())
     candidates = db.scalars(select(Entity).where(Entity.person_id == person.id, Entity.type.in_(compatible))).all()
     for e in candidates:
-        en = norm_name(e.name)
-        if en == target or (min(len(en), len(target)) >= 6 and SequenceMatcher(None, en, target).ratio() >= 0.92):
+        if same_entity_name(e.name, name):
             return e, False
         aliases = [norm_name(a) for a in (e.attributes or {}).get("aliases", [])]
         if target in aliases:
@@ -291,10 +344,16 @@ def _apply(db: Session, person: Person, source: Source, data: dict, folded: str,
             continue
         quote, topic = str(o.get("quote", "")), str(o.get("topic", "")).strip()
         summary = str(o.get("summary", "")).strip()
-        if not topic or not quote_in_text(quote, folded):
+        if not topic or not quote_in_text(quote, folded) or _raw_conf(o.get("confidence")) < MIN_OPINION_CONFIDENCE:
             res.dropped_items += 1
             continue
         conf = _conf(o.get("confidence"), factor)
+        existing_op = _existing_opinion(db, person, source, quote)
+        if existing_op is not None:
+            # Same statement from the same source (a re-run, or the model filing it under
+            # another topic): add the quote as evidence to the opinion we already have.
+            add_ev("claim", existing_op.id, quote, conf)
+            continue
         idea, created = find_or_create_entity(db, person, "Idea", topic[:120], "", conf)
         res.entities_created += int(created)
         rel = db.scalar(select(Relationship).where(Relationship.person_id == person.id,
@@ -324,11 +383,43 @@ def _apply(db: Session, person: Person, source: Source, data: dict, folded: str,
         recompute_subject_status(db, person.id, "entity", eid)
 
 
+def _raw_conf(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.6
+
+
+def _existing_opinion(db: Session, person: Person, source: Source, quote: str) -> Claim | None:
+    """An opinion claim already backed by this quote (or one overlapping it) from this source."""
+    q = _fold(quote).strip(" .\"'")
+    rows = db.execute(select(Claim, Evidence.excerpt).join(Evidence, Evidence.subject_id == Claim.id)
+                      .where(Claim.person_id == person.id, Claim.topic == "opinion",
+                             Evidence.subject_type == "claim", Evidence.source_id == source.id)).all()
+    for claim, excerpt in rows:
+        e = _fold(excerpt).strip(" .\"'")
+        if e and (e == q or (min(len(e), len(q)) >= 40 and (e in q or q in e))):
+            return claim
+    return None
+
+
+def _same_claim(a: str, b: str, key_a: str | None, key_b: str | None) -> bool:
+    """Near-identical wording AND the same numbers AND the same fact slot.
+
+    "Holds 20 patent grants in X" and "Holds over 100 patent grants in X" read alike but
+    state different values, so they must stay separate claims (and become a conflict).
+    """
+    if (key_a or None) != (key_b or None) and key_a and key_b:
+        return False
+    if sorted(numbers_in(a)) != sorted(numbers_in(b)):
+        return False
+    return SequenceMatcher(None, _fold(a), _fold(b)).ratio() >= 0.9
+
+
 def _upsert_claim(db, person, entity_id, kind, topic, text, fact_key, stated_date, quote, conf, add_ev, res):
     existing = db.scalars(select(Claim).where(Claim.person_id == person.id, Claim.topic != "opinion")).all()
-    folded = _fold(text)
     for c in existing:
-        if SequenceMatcher(None, _fold(c.text), folded).ratio() >= 0.9:
+        if _same_claim(c.text, text, c.conflict_key, fact_key):
             add_ev("claim", c.id, quote, conf)
             c.confidence = max(c.confidence, conf)
             recompute_subject_status(db, person.id, "claim", c.id)

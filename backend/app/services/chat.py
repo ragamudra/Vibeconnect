@@ -237,7 +237,8 @@ def answer(db: Session, person: Person, question: str) -> dict:
             sections = llm_answer(db, person, question, qtype, llm, passages)
             sections, warnings = verify_sections(sections, question_type=qtype)
             if any(s["kind"] != "notice" for s in sections):
-                return {"question_type": qtype, "mode": "llm", "sections": sections, "warnings": warnings}
+                return {"question_type": qtype, "mode": "llm", "sections": sections, "warnings": warnings,
+                        "usage": llm.usage_totals()}
             fallback_note = "The language model's answer did not pass verification, so retrieved evidence is shown instead."
         except Exception as exc:  # provider down, bad JSON, etc. -> degrade to retrieval
             log.warning("LLM chat failed: %s", exc)

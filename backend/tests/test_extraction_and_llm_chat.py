@@ -173,6 +173,7 @@ def test_llm_chat_is_verified(client, fake_llm):
     preds = [s for s in a["sections"] if s["kind"] == "prediction"]
     assert len(preds) == 1 and preds[0]["assumptions"] and preds[0]["uncertainty"]
     assert len(a["warnings"]) == 2
+    assert a["usage"] == {}  # the fake reports no tokens; real providers report input/output/calls
 
     a = _ask(client, pid, "chat-owner", "What working styles might complement Zara?")
     texts = " ".join(s["text"] for s in a["sections"])
@@ -283,6 +284,9 @@ def test_anthropic_provider_request_shape(monkeypatch):
     assert body["output_config"] == {"effort": "medium"}
     assert not {"temperature", "top_p", "top_k"} & body.keys()  # rejected on 2026-10-21
     assert p.last_usage == {"input_tokens": 5}
+    p.complete("sys", [{"role": "user", "content": "again"}])
+    assert p.usage_totals() == {"input_tokens": 10, "calls": 2}
+    assert llm_mod.LLMProvider().usage_totals() == {}
 
 
 def test_anthropic_provider_errors(monkeypatch):
@@ -408,3 +412,23 @@ def test_llm_chat_gets_claim_dates_and_hides_evidence_ids(client, fake_llm):
     assert "most recent dated" in seen["system"]
     assert a["mode"] == "llm" and a["sections"][0]["citations"]
     assert a["sections"][0]["text"] == "Most recently (2024) she is CDO at Ledgerly."
+
+
+def test_research_job_records_llm_token_usage(client, fake_llm, fake_fetch):
+    """Jobs sum the provider's reported usage so a live run's cost can be estimated."""
+    pid = make_person(client, "usage-owner", "Tova Lind")
+    client.post(f"/api/persons/{pid}/sources", headers=H("usage-owner"),
+                json={"url": "https://blog.example/tova", "title": "Tova Lind profile",
+                      "text": "Tova Lind joined Brightline Labs as CTO in 2021. " * 3})
+
+    def responder(s, u):
+        fake_llm_instance._record_usage({"input_tokens": 100, "output_tokens": 40})
+        return json.dumps({"about_person": "yes", "entities": [], "relationships": [], "claims": [],
+                           "opinions": []})
+
+    fake_llm_instance = fake_llm(responder)
+    client.post(f"/api/persons/{pid}/research", headers=H("usage-owner"))
+    job = client.get(f"/api/persons/{pid}/research/latest", headers=H("usage-owner")).json()
+    assert job["counts"]["llm_calls"] >= 1
+    assert job["counts"]["llm_input_tokens"] == 100 * job["counts"]["llm_calls"]
+    assert any(line.startswith("LLM usage:") for line in job["log"])
