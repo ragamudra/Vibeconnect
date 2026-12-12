@@ -14,6 +14,8 @@ from .models import ENTITY_TYPES, KNOWN_RELATIONSHIP_TYPES
 from .providers.embeddings import get_embedder
 from .providers.llm import get_llm_provider
 from .providers.search import get_search_provider
+from .ontology import version as ontology_version
+from .ontology.normalize import apply_ontology_all
 from .seed.loader import seed_all
 
 logging.basicConfig(level=logging.INFO)
@@ -27,9 +29,13 @@ async def lifespan(app: FastAPI):
         added = add_missing_columns(engine)
         if added:
             logging.getLogger(__name__).info("migrated columns: %s", added)
-    if get_settings().seed_demo:
-        with SessionLocal() as db:
+    with SessionLocal() as db:
+        if get_settings().seed_demo:
             seed_all(db)
+        # Every profile is brought up to the current ontology version (idempotent).
+        for slug, stats in apply_ontology_all(db).items():
+            if not stats.get("skipped"):
+                logging.getLogger(__name__).info("ontology v%s applied to %s: %s", ontology_version(), slug, stats)
     yield
 
 

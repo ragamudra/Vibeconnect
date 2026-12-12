@@ -13,6 +13,9 @@ Nothing is auto-resolved.
 """
 from __future__ import annotations
 
+import re
+from difflib import SequenceMatcher
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -96,9 +99,14 @@ def recompute_subject_status(db: Session, person_id: str, subject_type: str, sub
         new = "unverified"
     if subject_type == "claim" and subject.conflict_key and new != "rejected":
         new = _conflict_status(db, subject, new)
+    is_role = subject_type == "relationship" and subject.type == "WORKED_AT"
+    if is_role and new != "rejected":
+        new = _role_conflict_status(db, subject, new)
     subject.status = new
     if subject_type == "claim" and subject.conflict_key:
         refresh_conflict_group(db, person_id, subject.conflict_key, skip=subject.id)
+    if is_role:
+        refresh_role_group(db, subject, skip=subject.id)
     return new
 
 
@@ -112,13 +120,90 @@ def same_period(a: Claim, b: Claim) -> bool:
     return ya is None or yb is None or ya == yb
 
 
+_WORD_NUMBERS = {w: str(i) for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen twenty".split())}
+_WORD_NUMBERS.update({"thirty": "30", "forty": "40", "fifty": "50", "hundred": "100", "a hundred": "100"})
+
+
+def claim_value(text: str) -> str | None:
+    """The value a claim states for its slot: its first number ("two decades" -> 2 ... is still a
+    number; "100+" -> 100). None when the claim states no value (it then competes with nothing)."""
+    t = (text or "").lower().replace(",", "")
+    m = re.search(r"\d+(?:\.\d+)?", t)
+    words = [(t.find(f" {w} "), n) for w, n in _WORD_NUMBERS.items() if f" {w} " in f" {t} "]
+    first_word = min(words) if words else None
+    if m and (first_word is None or m.start() <= first_word[0]):
+        return m.group(0)
+    return first_word[1] if first_word else None
+
+
+def values_differ(a: Claim, b: Claim) -> bool:
+    """Numeric slots compare their numbers; text slots (e.g. location) compare the wording; a claim
+    with a number never competes with one that states no value (a mis-slotted claim)."""
+    va, vb = claim_value(a.text), claim_value(b.text)
+    if va is not None and vb is not None:
+        return va != vb
+    if va is None and vb is None:
+        ta, tb = _title_key(a.text), _title_key(b.text)
+        return SequenceMatcher(None, ta, tb).ratio() < 0.9
+    return False
+
+
 def _conflict_status(db: Session, claim: Claim, base: str) -> str:
     siblings = db.scalars(select(Claim).where(Claim.person_id == claim.person_id,
                                               Claim.conflict_key == claim.conflict_key,
                                               Claim.id != claim.id,
                                               Claim.status != "rejected")).all()
-    competing = [c for c in siblings if same_period(claim, c)]
+    # Disputed only when two claims state DIFFERENT values for the same slot and period.
+    # The same value in other words ("two books" / "2 books") is agreement, not a conflict.
+    competing = [c for c in siblings if same_period(claim, c) and values_differ(claim, c)]
     return "disputed" if competing and base != "verified" else base
+
+
+# ---- Roles (ontology v1: one WORKED_AT record per organisation and title) ----
+
+def _title_key(title: str) -> str:
+    # "C.T.O." == "CTO": drop dots first, then collapse other punctuation to spaces.
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower().replace(".", "")).strip()
+
+
+def same_title(a: str, b: str) -> bool:
+    ka, kb = _title_key(a), _title_key(b)
+    return ka == kb or SequenceMatcher(None, ka, kb).ratio() >= 0.85
+
+
+def roles_compete(a: Relationship, b: Relationship) -> bool:
+    """Two roles dispute each other only if they are at the same organisation, have different
+    titles and start in the same year. A promotion (different start years) is a timeline;
+    roles at different organisations may run in parallel; undated roles are not flagged."""
+    if a.target_entity_id != b.target_entity_id or a.source_entity_id != b.source_entity_id:
+        return False
+    if not a.label or not b.label or same_title(a.label, b.label):
+        return False
+    ya, yb = _year(a.start_date), _year(b.start_date)
+    return ya is not None and ya == yb
+
+
+def _role_siblings(db: Session, rel: Relationship):
+    return db.scalars(select(Relationship).where(Relationship.person_id == rel.person_id,
+                                                 Relationship.type == "WORKED_AT",
+                                                 Relationship.source_entity_id == rel.source_entity_id,
+                                                 Relationship.target_entity_id == rel.target_entity_id,
+                                                 Relationship.id != rel.id,
+                                                 Relationship.status != "rejected")).all()
+
+
+def _role_conflict_status(db: Session, rel: Relationship, base: str) -> str:
+    competing = [r for r in _role_siblings(db, rel) if roles_compete(rel, r)]
+    return "disputed" if competing and base != "verified" else base
+
+
+def refresh_role_group(db: Session, rel: Relationship, skip: str | None = None) -> None:
+    for r in _role_siblings(db, rel):
+        if r.id == skip or r.status in ("rejected", "verified", "corrected"):
+            continue
+        r.status = _role_conflict_status(db, r, "unverified")
 
 
 def refresh_conflict_group(db: Session, person_id: str, key: str, skip: str | None = None) -> None:

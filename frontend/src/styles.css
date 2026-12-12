@@ -244,3 +244,5 @@ button.chip { cursor: pointer; min-height: 34px; }
 .fetch-failed, .fetch-blocked, .ext-failed { background: #3a1520; color: var(--bad); }
 .ext-pending { background: #3a2a10; color: var(--warn); }
 .sources .card { word-break: break-word; }
+.addsrc .upload { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line, #ddd); display: grid; gap: 6px; }
+.addsrc .upload input[type=file] { display: block; margin-top: 6px; max-width: 100%; }

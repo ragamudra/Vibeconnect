@@ -31,14 +31,51 @@ def get_graph(db: Session, person: Person, include_rejected: bool = False, min_c
                        "is_root": e.id == person.root_entity_id}}
              for e in ents if keep(e) or e.id == person.root_entity_id]
     node_ids = {n["data"]["id"] for n in nodes}
-    edges = [{"data": {"id": r.id, "source": r.source_entity_id, "target": r.target_entity_id,
-                       "type": r.type, "label": r.label, "status": r.status, "confidence": r.confidence,
-                       "start_date": r.start_date, "end_date": r.end_date,
-                       "evidence_count": rel_ev.get(r.id, 0)}}
-             for r in rels if keep(r) and r.source_entity_id in node_ids and r.target_entity_id in node_ids]
+    edges = []
+    for r in rels:
+        if not (keep(r) and r.source_entity_id in node_ids and r.target_entity_id in node_ids):
+            continue
+        base = {"status": r.status, "confidence": r.confidence, "start_date": r.start_date,
+                "end_date": r.end_date, "evidence_count": rel_ev.get(r.id, 0)}
+        if r.type == "WORKED_AT":
+            # Ontology v1: each WORKED_AT record (one per title) is drawn as Person -> Role -> Organization.
+            role_id = f"{ROLE_PREFIX}{r.id}"
+            nodes.append({"data": {"id": role_id, "label": _role_label(r), "type": "Role", "status": r.status,
+                                   "confidence": r.confidence, "evidence_count": rel_ev.get(r.id, 0),
+                                   "is_root": False, "start_date": r.start_date, "end_date": r.end_date}})
+            edges.append({"data": {"id": f"{r.id}:held", "source": r.source_entity_id, "target": role_id,
+                                   "type": "HELD_ROLE", "label": "", **base}})
+            edges.append({"data": {"id": f"{r.id}:at", "source": role_id, "target": r.target_entity_id,
+                                   "type": "AT", "label": "", **base}})
+            continue
+        edges.append({"data": {"id": r.id, "source": r.source_entity_id, "target": r.target_entity_id,
+                               "type": r.type, "label": r.label, **base}})
     return {"person_id": person.id, "nodes": nodes, "edges": edges,
             "stats": {"nodes": len(nodes), "edges": len(edges),
                       "by_type": dict(Counter(n["data"]["type"] for n in nodes))}}
+
+
+ROLE_PREFIX = "role:"
+
+
+def _role_label(r: Relationship) -> str:
+    span = f" ({r.start_date or '?'}–{r.end_date or ''})" if (r.start_date or r.end_date) else ""
+    return f"{r.label or 'Role'}{span}"
+
+
+def _role_detail(db: Session, person: Person, rel_id: str) -> dict | None:
+    r = db.get(Relationship, rel_id)
+    if r is None or r.person_id != person.id or r.type != "WORKED_AT":
+        return None
+    evs = evidence_for(db, person.id, "relationship", [r.id]).get(r.id, [])
+    return {"entity": {"id": f"{ROLE_PREFIX}{r.id}", "type": "Role", "name": _role_label(r),
+                       "description": f"{r.label or 'Role'} at {r.target_entity.name}",
+                       "attributes": {"title": r.label, "start": r.start_date, "end": r.end_date,
+                                      "organization": r.target_entity.name},
+                       "status": r.status, "confidence": r.confidence},
+            "evidence": [serialize_evidence(x) for x in evs],
+            "relationships": [{**serialize_relationship(r), "evidence": [serialize_evidence(x) for x in evs]}],
+            "claims": []}
 
 
 def serialize_evidence(ev: Evidence) -> dict:
@@ -53,6 +90,8 @@ def serialize_evidence(ev: Evidence) -> dict:
 
 
 def entity_detail(db: Session, person: Person, entity_id: str) -> dict | None:
+    if entity_id.startswith(ROLE_PREFIX):
+        return _role_detail(db, person, entity_id[len(ROLE_PREFIX):])
     e = db.get(Entity, entity_id)
     if e is None or e.person_id != person.id:
         return None

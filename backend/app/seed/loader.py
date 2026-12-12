@@ -82,4 +82,9 @@ def import_profile(db: Session, data: dict, owner_user_id: str | None = None) ->
 
 
 def seed_all(db: Session) -> list[Person]:
-    return [import_profile(db, json.loads(f.read_text())) for f in sorted(PROFILES_DIR.glob("*.json"))]
+    """Import seed profiles, then bring every profile up to the current ontology version."""
+    from ..ontology.normalize import apply_ontology
+    seeded = [import_profile(db, json.loads(f.read_text())) for f in sorted(PROFILES_DIR.glob("*.json"))]
+    for person in db.scalars(select(Person)).all():
+        apply_ontology(db, person)
+    return seeded

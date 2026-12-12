@@ -166,19 +166,38 @@ Vibe Connect identifies itself honestly to Go: it sends `User-Agent: vibeconnect
 
 ## Research pipeline (step 2)
 
-`POST /api/persons/{ref}/research` starts a background job. Progress is shown in the Overview's Research panel.
+`POST /api/persons/{ref}/research` starts a background job. Progress is shown in the Overview's Research panel. The pipeline is the same for every profile; nothing is person-specific, and there are no approval gates. The only one-time human approval is the shared ontology (`backend/app/ontology/ontology.yaml`, v1).
 
-1. **Collect:** one search per category (career, ventures, patents, publications, interviews, talks, awards, opinions, associations). Skipped without a search provider.
-2. **Fetch:** downloads each source and strips chrome such as navigation, cookie banners and modals. Honours robots.txt and **never fetches LinkedIn**. Failures are recorded on the source, not hidden.
-3. **Index:** splits text into roughly 900-character passages and embeds them for retrieval, scoped to one person.
-4. **Extract:** an LLM turns each page into entities, relationships, claims and stated opinions. These code-level guards apply:
-   - **Identity gate:** a page must name the person and must not be judged to be about a namesake. Otherwise it's skipped (`about_person = no`).
-   - **Verbatim grounding:** every item must quote the page word for word. Items whose quote isn't found are dropped and counted.
-   - **Dedup and conflicts:** entities are matched within the person (for example "Nimbus Bank Ltd" and "Nimbus Bank", or a title with and without its subtitle). Claims merge only when wording, numbers and `fact_key` agree; claims for the same fact with different values in the same period become *disputed* side by side. A quote already stored as an opinion is never stored twice.
-   - **Clear attribution:** opinions the model itself rates below 0.6 confidence are dropped.
+1. **Collect:** generic searches built from:
+   - the person's name variants with topic categories (career, ventures, patents, publications, interviews, talks, panels, lectures, webinars, workshops, podcasts, videos, awards, opinions, associations);
+   - the name with known organisations ("anchors");
+   - the name with places they spoke or taught ("venues").
+
+   Up to 50 queries × 10 results, capped at 200 sources. LinkedIn, contact-data brokers, and video pages that can't be read are skipped.
+2. **Patents** (optional, no LLM): worldwide publications from **Google Patents Public Datasets on BigQuery**.
+   - **Identity check:** the name must match, plus a known employer as assignee or a known co-inventor. Namesakes are never stored.
+   - **Storage:** one Patent node per family, with publication numbers, countries and granted/published status; `INVENTED` and `ASSIGNED_TO` links quote the registry record; the registry count is stored as a `patent_count` fact.
+   - **Cost:** about 37 GB is scanned per new profile. Results are cached in `backend/data/patent_cache/`, and a hard cap refuses any query above 200 GB.
+3. **Fetch:** downloads each source and strips chrome such as navigation and cookie banners. Honours robots.txt and **never fetches LinkedIn**. Fallbacks:
+   - the search provider's page text;
+   - the **Internet Archive** copy, for dead pages;
+   - **YouTube Data API** metadata (title, channel, date, description) for talk recordings.
+
+   E-mail addresses and phone numbers are redacted before anything is stored (R11).
+4. **Index and archive:** text is split into roughly 900-character passages for retrieval. The raw text is archived as Markdown in `backend/data/raw/` (git-ignored).
+5. **Extract:** an LLM turns each page into ontology-typed entities, relationships, claims and View nodes, using structured outputs with the schema generated from the ontology. Model replies are cached, so re-runs are free. These code-level guards apply:
+   - **Identity gate:** the page must name the person and not be about a namesake.
+   - **Verbatim grounding:** every item must quote the page word for word.
+   - **Attribution:** a quote that uses a pronoun the page doesn't use for the person (another speaker's bio pasted onto theirs) is dropped. Already-stored quotes are rechecked at the start of every job.
+   - **Validation:** each item is checked against the ontology (Pydantic models, allowed relationship endpoints).
+   - **Dedup and conflicts:** claims dispute only when values differ in the same period; job titles at the same organisation and start year are disputed roles.
    - **Review:** everything starts *unverified*, with confidence capped at 0.85.
 
-Without an LLM, steps 1–3 still run, so chat can quote real passages. Sources wait in *extraction pending* until an LLM is configured. A source can also be added by URL, or by pasting its text (transcripts, or pages the server can't fetch).
+Optional keys, all kept in `.env` only: `SEARCH_API_KEY` (Tavily), `YOUTUBE_API_KEY`, and `GOOGLE_APPLICATION_CREDENTIALS` (path to a service-account file kept **outside** the repo, role *BigQuery Job User*) with `BQ_PROJECT_ID`. Each step is skipped cleanly when its key is missing. For cheap repeated runs, set `LLM_MODEL=claude-haiku-5-5` and `LLM_EFFORT=low`, which cost about $0.03 for a 25-page run.
+
+**Accuracy check (offline, not in the production path):** `cd backend && ../.venv/bin/python -m scripts.export_review_csv --person <slug> [--only-extracted]` writes one row per item and quote, with an empty "correct (Y/N)" column, to `backend/data/review/`.
+
+**Tests:** `cd backend && ../.venv/bin/python -m pytest -q` runs 111 tests. Tests never reach real external services: the registry, YouTube and the Internet Archive are disabled in `conftest.py`.
 
 ## Chat (step 2)
 

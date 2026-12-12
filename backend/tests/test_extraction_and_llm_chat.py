@@ -62,7 +62,11 @@ def test_extraction_is_grounded_deduplicated_and_conflict_aware(client, fake_llm
     assert {"Nimbus Bank Ltd", "Ledgerly", "DataConf 2022", "Evaluation harnesses"} <= set(nodes)
     assert "Hallucinated Corp" not in nodes and "Bad type" not in nodes
     types = sorted(e["data"]["type"] for e in edges)
-    assert types == ["CO_FOUNDED", "EXPRESSED_OPINION_ON", "SPOKE_AT", "WORKED_AT"]
+    # Ontology v1: the opinion is a View node (Person -STATED-> View -ABOUT-> Topic) and the job is
+    # drawn as Person -HELD_ROLE-> Role -AT-> Organization.
+    assert types == ["ABOUT", "AT", "CO_FOUNDED", "HELD_ROLE", "SPOKE_AT", "STATED"]
+    assert [n["label"] for n in nodes.values() if n["type"] == "Role"] == ["Chief Data Officer (2021–)"]
+    assert sum(1 for n in nodes.values() if n["type"] == "View") == 1
     assert all(e["data"]["status"] == "unverified" for e in edges)
 
     evs = client.get(f"/api/persons/{pid}/evidence?subject_type=relationship", headers=H("ex-owner")).json()
@@ -80,7 +84,7 @@ def test_extraction_is_grounded_deduplicated_and_conflict_aware(client, fake_llm
                       "text": "Zara Okafor update. Okafor runs data at Nimbus Bank today. She is named on over 30 patents."})
     nodes, edges = _graph(client, pid, "ex-owner")
     assert sum(1 for n in nodes if n.startswith("Nimbus")) == 1
-    worked = [e for e in edges if e["data"]["type"] == "WORKED_AT"]
+    worked = [e for e in edges if e["data"]["type"] == "AT"]
     assert len(worked) == 1 and worked[0]["data"]["evidence_count"] == 2
     claims = client.get(f"/api/persons/{pid}/claims", headers=H("ex-owner")).json()
     assert len(claims["conflicts"]["patent_count"]) == 2
@@ -357,13 +361,13 @@ def _timeline_extraction(patent_quote="Zara Okafor holds 12 patents in fraud det
     return {"about_person": "yes", "identity_reason": "same person", "entities": [], "relationships": [],
             "opinions": [], "claims": [
                 {"kind": "documented_fact", "topic": "role", "text": "Head of Analytics at Nimbus Bank.",
-                 "fact_key": "current_title", "stated_date": "2019",
+                 "fact_key": "location", "stated_date": "2019",
                  "quote": "In 2019 Zara Okafor was Head of Analytics at Nimbus Bank."},
                 {"kind": "documented_fact", "topic": "role", "text": "Chief Data Officer at Ledgerly.",
-                 "fact_key": "current_title", "stated_date": "2024",
+                 "fact_key": "location", "stated_date": "2024",
                  "quote": "In 2024 Zara Okafor became Chief Data Officer at Ledgerly."},
                 {"kind": "reported_claim", "topic": "role", "text": "CTO of Ledgerly per a conference bio.",
-                 "fact_key": "current_title", "stated_date": "2024-05",
+                 "fact_key": "location", "stated_date": "2024-05",
                  "quote": "A 2024 conference bio calls Zara Okafor the CTO of Ledgerly."},
                 {"kind": "documented_fact", "topic": "patents", "text": "Holds 12 patents in fraud detection.",
                  "fact_key": "patent_count", "quote": patent_quote}]}
@@ -376,11 +380,12 @@ def test_conflicts_are_period_aware_and_evidence_is_not_duplicated(client, fake_
     client.post(f"/api/persons/{pid}/sources", headers=H("tl-owner"), json=src)
     data = client.get(f"/api/persons/{pid}/claims", headers=H("tl-owner")).json()
     status = {c["text"]: c["status"] for c in data["claims"]}
-    # 2019 vs 2024 titles are a career timeline; two different 2024 titles do compete.
+    # Any fact slot (here "location"; job titles now come from Role records): 2019 vs 2024
+    # values are a timeline, two different 2024 values compete.
     assert status["Head of Analytics at Nimbus Bank."] == "unverified"
     assert status["Chief Data Officer at Ledgerly."] == "disputed"
     assert status["CTO of Ledgerly per a conference bio."] == "disputed"
-    assert len(data["conflicts"]["current_title"]) == 2
+    assert len(data["conflicts"]["location"]) == 2
 
     # Re-extracting the same page attaches no duplicate evidence.
     before = len(client.get(f"/api/persons/{pid}/evidence?subject_type=claim", headers=H("tl-owner")).json())

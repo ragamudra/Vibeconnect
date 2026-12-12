@@ -1,5 +1,6 @@
 """Application settings. All providers/keys come from the environment (.env)."""
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,7 +18,7 @@ class Settings(BaseSettings):
     search_provider: str = "none"  # none | tavily | serper | brave
     search_api_key: str = ""
 
-    llm_provider: str = "none"  # none | anthropic | openai | opencode-go
+    llm_provider: str = "none"  # none | anthropic | openai | opencode-go | openrouter | ollama
     llm_model: str = ""
     # VIBECONNECT_ANTHROPIC_API_KEY is accepted too: some hosted runtimes (e.g. cloud
     # coding sessions) reserve ANTHROPIC_API_KEY for themselves and strip it.
@@ -34,6 +35,21 @@ class Settings(BaseSettings):
     opencode_api_key: str = ""
     opencode_base_url: str = "https://opencode.ai/inference/go/openai/v1"
     opencode_session_id: str = ""  # stable id sent as x-opencode-session; random per process if empty
+    # OpenRouter (LLM_PROVIDER=openrouter; e.g. LLM_MODEL=nvidia/nemotron-3.5-super-vl:free)
+    openrouter_api_key: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    # Local Ollama (LLM_PROVIDER=ollama; e.g. LLM_MODEL=qwen3:14b). Uses the native API so the
+    # context window can be set (Ollama's default is too small for our ~9k-token prompts).
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_num_ctx: int = 16384
+    ollama_think: bool = False
+    # OpenAI-compatible endpoints: extra completion tokens for models that reason first, and
+    # opt-in JSON-schema output (response_format) for endpoints that support it.
+    llm_reasoning_headroom: int = 0
+    llm_json_schema: bool = False
+    # Reuse stored LLM replies for unchanged inputs (same page text, prompt and model).
+    llm_cache: bool = True
+    llm_cache_dir: str = str(Path(__file__).resolve().parents[1] / "data" / "llm_cache")
 
     # Embeddings for vector retrieval: local (offline hashing, default) | openai
     embedding_provider: str = "local"
@@ -49,13 +65,32 @@ class Settings(BaseSettings):
     fetch_respect_robots: bool = True
     fetch_user_agent: str = "VibeConnectBot/0.2 (+research of public professional information)"
 
+    # Optional registries (keys only in .env). YouTube Data API v3: public video metadata.
+    youtube_api_key: str = ""
+    # EPO Open Patent Services (worldwide patent publications): consumer key + secret.
+    patent_ops_key: str = ""
+    patent_ops_secret: str = ""
+    # Google Patents Public Datasets on BigQuery: service-account file path (outside the repo) + project.
+    google_application_credentials: str = ""
+    bq_project_id: str = ""
+    patent_cache_dir: str = str(Path(__file__).resolve().parents[1] / "data" / "patent_cache")
+    bq_max_bytes_billed: int = 200_000_000_000  # hard per-query cap (200 GB); queries above it fail, never bill
+
+    # When a page cannot be fetched (HTTP error / timeout), try its Internet Archive copy.
+    wayback_fallback: bool = True
+
     # Research pipeline limits
-    research_results_per_category: int = 5
-    research_max_sources: int = 40
+    research_results_per_category: int = 10   # Tavily charges per query, not per result
+    research_max_sources: int = 200
+    research_max_queries: int = 50
+    research_max_anchors: int = 6
     extraction_max_chars: int = 24_000
+    # Raw document archive (one Markdown file per source text); git-ignored.
+    raw_archive_dir: str = str(Path(__file__).resolve().parents[1] / "data" / "raw")
 
     @field_validator("anthropic_api_key", "openai_api_key", "opencode_api_key", "embedding_api_key",
-                     "search_api_key")
+                     "openrouter_api_key",
+                     "search_api_key", "youtube_api_key", "patent_ops_key", "patent_ops_secret")
     @classmethod
     def _strip_key(cls, v: str) -> str:
         # Pasted keys often carry a stray space/newline, which is an illegal HTTP header value.

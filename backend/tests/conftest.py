@@ -10,6 +10,15 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["SEED_DEMO"] = "true"
 os.environ["SEARCH_PROVIDER"] = "none"
 os.environ["LLM_PROVIDER"] = "none"
+os.environ["RAW_ARCHIVE_DIR"] = f"{_tmp}/raw"
+os.environ["LLM_CACHE"] = "false"  # scripted fakes change between calls; cache tests enable it
+os.environ["LLM_CACHE_DIR"] = f"{_tmp}/llm_cache"
+# Tests never reach real external services (they would spend quota and leak test names):
+os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = ""   # patent registry (BigQuery) off
+os.environ["BQ_PROJECT_ID"] = ""
+os.environ["YOUTUBE_API_KEY"] = ""                  # video metadata off
+os.environ["WAYBACK_FALLBACK"] = "false"            # archive.org lookups off
+os.environ["PATENT_CACHE_DIR"] = f"{_tmp}/patent_cache"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402

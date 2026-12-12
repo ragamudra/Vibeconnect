@@ -5,10 +5,11 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Claim, Entity, Evidence, Person, Relationship, Source
 from ..models import ResearchJob
-from ..schemas import AddSourceIn, VisibilityIn
+from ..schemas import AddSourceIn, UploadIn, VisibilityIn
 from ..services.access import can_write, current_user_id, load_person, visible_persons_query
 from ..services.graph import entity_detail, get_graph
-from ..services.research import add_source, create_job, job_payload, run_job
+from ..services.research import add_source, add_upload, create_job, job_payload, run_job
+from ..services.uploads import UploadError, parse_upload
 
 router = APIRouter(prefix="/api/persons", tags=["persons"])
 
@@ -95,3 +96,26 @@ def submit_source(ref: str, body: AddSourceIn, tasks: BackgroundTasks, db: Sessi
         tasks.add_task(run_job, job.id)
     return {"source_id": src.id, "fetch_status": src.fetch_status, "job": job_payload(job),
             "queued_behind_running_job": not created}
+
+
+@router.post("/{ref}/uploads", status_code=202)
+def upload_document(ref: str, body: UploadIn, tasks: BackgroundTasks, db: Session = Depends(get_db),
+                    user_id=Depends(current_user_id)):
+    """Optional: a PDF, LinkedIn export CSV or text file supplied by the profile owner.
+    It is processed straight away like any other source (no approval step)."""
+    import base64
+    import binascii
+    p = load_person(db, ref, user_id, write=True)
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+        parsed = parse_upload(body.filename, data, p.display_name)
+    except binascii.Error:
+        raise HTTPException(422, "The file could not be decoded.")
+    except UploadError as exc:
+        raise HTTPException(422, str(exc))
+    src = add_upload(db, p, parsed, body.title)
+    job, created = create_job(db, p, user_id, "source", [src.id])
+    if created:
+        tasks.add_task(run_job, job.id)
+    return {"source_id": src.id, "kind": parsed.kind, "title": src.title, "characters": len(parsed.text),
+            "job": job_payload(job), "queued_behind_running_job": not created}

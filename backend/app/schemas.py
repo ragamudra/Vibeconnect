@@ -31,6 +31,12 @@ class VisibilityIn(BaseModel):
     visibility: str
 
 
+class UploadIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(min_length=4, max_length=14_000_000)  # ~10 MB file
+    title: str = Field(default="", max_length=300)
+
+
 class AddSourceIn(BaseModel):
     url: str = Field(min_length=8, max_length=1000, pattern=r"^https?://")
     title: str = ""

@@ -65,6 +65,8 @@ def test_seed_has_verbatim_evidence_and_dated_opinion(client):
     verbatim = [e for e in evs if e["excerpt_is_verbatim"]]
     assert len(verbatim) > 40
     assert all(e["status"] == "unverified" for e in evs)  # nothing is pre-approved
-    claims = client.get(f"/api/persons/{DEMO}/claims").json()["claims"]
-    op = [c for c in claims if c["topic"] == "opinion"]
-    assert len(op) == 1 and "talk abstract" in op[0]["text"]
+    # The one seeded opinion became a View node (ontology v1), with its quote still attached.
+    g = client.get(f"/api/persons/{DEMO}/graph").json()
+    views = [n["data"] for n in g["nodes"] if n["data"]["type"] == "View"]
+    assert len(views) == 1 and "talk abstract" in views[0]["label"] and views[0]["evidence_count"] >= 1
+    assert not [c for c in client.get(f"/api/persons/{DEMO}/claims").json()["claims"] if c["topic"] == "opinion"]

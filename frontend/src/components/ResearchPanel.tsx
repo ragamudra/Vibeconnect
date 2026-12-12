@@ -9,7 +9,20 @@ const COUNT_LABELS: Record<string, string> = {
   relationships_created: "new links", entities_created: "new entities", claims_created: "new claims",
   opinions_created: "stated views", evidence_added: "evidence items", dropped_items: "ungrounded items dropped",
   fetch_failed: "fetch failures", fetch_blocked: "blocked by robots.txt", fetch_skipped: "skipped",
+  search_queries: "searches", results_skipped: "results skipped (LinkedIn, videos)",
+  provider_text: "pages with search-provider text", provider_text_filled: "unreadable pages filled",
+  fetch_provider_text: "used search-provider text", llm_calls: "LLM calls",
+  llm_input_tokens: "LLM input tokens", llm_output_tokens: "LLM output tokens",
 };
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",", 2)[1] ?? "");
+    r.onerror = () => reject(new Error("Could not read the file"));
+    r.readAsDataURL(file);
+  });
+}
 
 export default function ResearchPanel({ personRef, onFinished }: { personRef: string; onFinished: () => void }) {
   const [health, setHealth] = useState<Health | null>(null);
@@ -18,6 +31,7 @@ export default function ResearchPanel({ personRef, onFinished }: { personRef: st
   const [showLog, setShowLog] = useState(false);
   const [form, setForm] = useState({ url: "", title: "", text: "" });
   const [adding, setAdding] = useState(false);
+  const [uploadNote, setUploadNote] = useState("");
   const wasActive = useRef(false);
 
   const poll = useCallback(() => {
@@ -48,6 +62,18 @@ export default function ResearchPanel({ personRef, onFinished }: { personRef: st
     try {
       const r = await api.post<{ job: ResearchJob }>(`/api/persons/${personRef}/sources`, form);
       setJob(r.job); wasActive.current = true; setForm({ url: "", title: "", text: "" });
+    } catch (e) { setErr((e as Error).message); } finally { setAdding(false); }
+  }
+
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    setErr(""); setUploadNote(""); setAdding(true);
+    try {
+      if (file.size > 10_000_000) throw new Error("The file is larger than 10 MB.");
+      const r = await api.post<{ job: ResearchJob; title: string; characters: number }>(
+        `/api/persons/${personRef}/uploads`, { filename: file.name, content_base64: await fileToBase64(file) });
+      setJob(r.job); wasActive.current = true;
+      setUploadNote(`Added “${r.title}” (${r.characters.toLocaleString()} characters). Processing now.`);
     } catch (e) { setErr((e as Error).message); } finally { setAdding(false); }
   }
 
@@ -91,6 +117,16 @@ export default function ResearchPanel({ personRef, onFinished }: { personRef: st
           <button className="btn sm" disabled={adding || !!active}>{adding ? "Adding…" : "Add & process"}</button>
           <p className="small muted">LinkedIn pages are never fetched. Only add public information.</p>
         </form>
+        <div className="upload">
+          <label className="small"><b>Optional:</b> upload your own document — a profile PDF (LinkedIn “Save to PDF”),
+            a LinkedIn data-export CSV (Positions, Education…), or a .txt file.
+            <input type="file" accept=".pdf,.csv,.txt,.md" disabled={adding || !!active}
+              onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          <p className="small muted">Labelled as supplied by the profile owner. Email addresses and phone numbers are removed;
+            from CSV files only career columns are kept.</p>
+          {uploadNote && <p className="small">{uploadNote}</p>}
+        </div>
       </details>
       {err && <ErrorBox message={err} />}
     </section>

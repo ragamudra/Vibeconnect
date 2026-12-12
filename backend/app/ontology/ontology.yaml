@@ -1,0 +1,154 @@
+# Vibe Connect ontology — v1 (shared by every profile; approved once per version)
+#
+# Scope: any professional, in any field. Nothing here refers to a specific person; every type
+# is optional (a profile without patents simply has no Patent nodes).
+#
+# Extraction must output only these types. Anything that does not fit is dropped (and
+# counted), never forced into a vague type. Changing this file = a new version; existing
+# graphs are re-mapped automatically by the normaliser.
+version: 1
+status: approved   # v1 approved 2026-12-12 (D1–D5, View nodes). Revisit after more personas.
+
+# ---------------------------------------------------------------- entity types
+entity_types:
+  Person:
+    definition: Another named person with a professional link to the profile subject
+      (co-inventor, co-author, co-founder, interviewer, manager named in a source).
+    never: family members, private individuals, anyone named only incidentally   # R11
+
+  Organization:
+    abstract: true          # never stored directly; every organisation is one of the subclasses
+    definition: Any organisation. Rules written for Organization (matching, PART_OF, RENAMED_TO,
+      WORKED_AT targets) apply to all subclasses.
+    attributes:
+      former_names: list    # filled only from RENAMED_TO evidence
+    replaces: [Company, Institution]          # D1 (approved, with subclasses)
+    subclasses:
+      Company:                {definition: "A business: startup, corporation, bank, consultancy, agency."}
+      EducationalInstitution: {definition: "A university, college, school or training institute."}
+      NonProfit:              {definition: "An NGO, foundation, charity or social enterprise run not-for-profit."}
+      Association:            {definition: "A professional body, industry association, community or club."}
+      MediaOrganization:      {definition: "A newspaper, magazine, broadcaster, podcast network or online publication."}
+      Publisher:              {definition: "A book or academic publisher."}
+      GovernmentBody:         {definition: "A ministry, regulator, public agency or state-owned body."}
+      ResearchLab:            {definition: "A research institute or lab not part of a university entry."}
+    unsure: Company         # if a source does not make the kind clear
+
+  Role:
+    definition: One position held at one organisation for one period. Stored as one WORKED_AT
+      record per (organisation, title) — so a promotion is a second Role — and drawn in the graph
+      as Person -> Role -> Organization. Extraction never outputs it directly.
+    attributes:
+      title: str            # as written in the source ("Senior Counsel", "Head of Design")
+      function: [engineering, data, product, design, research, sales, marketing, finance, operations,
+                 legal, people_hr, medicine_health, education, media_arts, public_policy, general_management, other]
+      seniority: [individual, manager, head, vp, c_level, founder, board]
+      start: date
+      end: date|null        # null = no end stated (NOT "current")
+    new: true                                  # D2
+
+  Book:
+    definition: A published book.
+    attributes: {published_date: date, publisher: str, isbn: str}
+  Publication:
+    definition: An article, paper, blog post or report written by the person.
+  Patent:
+    definition: A patent or patent application.
+    attributes: {number: str, status: [filed, published, granted], date: date}
+  Product:
+    definition: A named product, system or platform the person built or led.
+  Event:
+    definition: A conference, summit, meetup or webinar series.
+  Interview:
+    definition: An interview, podcast episode, panel or feature about the person.
+    attributes: {outlet: str, date: date}
+  Award:
+    definition: A named award, ranking or recognition.
+    attributes: {awarding_body: str, year: date}
+  Topic:
+    definition: A subject the person speaks, writes or holds stated views about.
+    replaces: [Idea]                           # D4
+
+  View:
+    definition: One position, belief, piece of advice or reflection the person stated in their
+      own words (or that a source directly attributes to them). "Opinions and thoughts" as nodes.
+    attributes:
+      kind: [opinion, belief, advice, prediction_by_person, reflection]
+      summary: str          # neutral one-sentence paraphrase; the quote is the authority
+      stated_date: date     # when it was said (falls back to the source's publication date)
+      stance: [for, against, mixed, none]   # only when the quote itself takes a side; else none
+    requires: at least one verbatim quote from a first-person or directly attributed statement
+    never: inferred from job titles, actions, articles about the person, or another person's words
+    identity: one View per distinct position. The same quote is never two Views. Two different
+      quotes join one View only when they state the same position on the same Topic (else separate).
+    new: true                                  # approved
+  Skill:
+    definition: An expertise the source states explicitly ("expertise in <field>").
+    never: skills inferred from job titles or books                              # D5
+
+# ---------------------------------------------------------------- relationship types
+# from -> to. "evidence" = wording the quote must contain (or clearly mean).
+relationship_types:
+  WORKED_AT:        {from: Person, to: Organization, attributes: [title, start, end],
+                     evidence: "joined / works at / served as / <title> at / was employed by",
+                     note: stored as Person -HELD_ROLE-> Role -AT-> Organization}
+  FOUNDED:          {from: Person, to: Organization, attributes: [date]}
+  CO_FOUNDED:       {from: Person, to: Organization, attributes: [date]}
+  ADVISED:          {from: Person, to: Organization, attributes: [capacity, start, end],
+                     evidence: "advisor / advisory board / mentor to <org>"}
+  BOARD_MEMBER_OF:  {from: Person, to: Organization, attributes: [start, end]}
+  WORKED_WITH:      {from: Person, to: Organization,
+                     evidence: "assisted / helped / consulted for / delivered for — employment not stated",
+                     note: replaces WORKED_AT when the source only says the person helped an organisation}
+  STUDIED_AT:       {from: Person, to: Organization, attributes: [degree, field, start, end]}
+  TAUGHT_AT:        {from: Person, to: Organization, attributes: [capacity, start, end]}
+  MEMBER_OF:        {from: Person, to: Organization, attributes: [capacity, start, end]}
+  AUTHORED:         {from: Person, to: [Book, Publication], attributes: [date]}
+  INVENTED:         {from: Person, to: Patent, attributes: [date]}
+  BUILT:            {from: Person, to: Product, attributes: [organization, date]}
+  SPOKE_AT:         {from: Person, to: Event, attributes: [talk_title, date]}
+  APPEARED_IN:      {from: Person, to: Interview, attributes: [date], replaces: [INTERVIEWED_BY]}
+  RECEIVED:         {from: Person, to: Award, attributes: [year]}
+  COLLABORATED_WITH: {from: Person, to: Person, attributes: [context]}   # co-inventor, co-author, co-founder
+  STATED:           {from: Person, to: View, attributes: [date],
+                     requires: first-person quote or direct attribution,
+                     replaces: [EXPRESSED_OPINION_ON]}
+  # Views attach to what they are about and where they were said:
+  ABOUT:            {from: [View, Event, Interview, Publication, Book], to: Topic}   # v1 addition: talk/article topics
+  STATED_IN:        {from: View, to: [Interview, Event, Publication, Book]}
+  ADVOCATES_FOR:    {from: Person, to: Topic, evidence: "promoter of / champions / advocates for"}
+  HAS_EXPERTISE_IN: {from: Person, to: Skill, requires: explicit statement, replaces: [HAS_SKILL]}
+  # between other entities
+  PART_OF:          {from: Organization, to: Organization, evidence: "subsidiary / division / India arm of"}
+  RENAMED_TO:       {from: Organization, to: Organization, attributes: [date],
+                     evidence: "formerly / rebranded as / renamed"}
+  PUBLISHED_BY:     {from: Book, to: Organization}
+  ORGANIZED_BY:     {from: [Event, Interview], to: Organization}      # v1 addition: Interview (hosted by)
+  ASSIGNED_TO:      {from: Patent, to: Organization}                  # v1 addition: patent assignee
+  retired: [ASSOCIATED_WITH]                   # D3: no catch-all; pick a specific type or drop
+
+# ---------------------------------------------------------------- claims
+claim_topics: [career, education, patents, publications, talks, media, awards, teaching,
+               community, expertise, achievements, other]   # views are View nodes, not claims
+
+# Fact slots that can conflict. Values carry a qualifier so "more than 20" != "20".
+fact_slots:
+  years_experience:  {type: number, qualifier: [exact, at_least, approx], as_of: required}
+  patent_count:      {type: number, qualifier: [exact, at_least, approx], status: [filed, published, granted, unspecified]}
+  publication_count: {type: number, qualifier: [exact, at_least, approx]}
+  book_count:        {type: number, qualifier: [exact, at_least]}
+  team_size_led:     {type: number, qualifier: [exact, at_least, approx], organization: optional}
+  location:          {type: place, as_of: required}
+  # Removed: current_title (derived from Role nodes instead); per-entity facts such as a
+  # book's publication date live on the entity (Book.published_date), not as fact slots.
+
+# ---------------------------------------------------------------- sources
+source_tiers:
+  1_self:        the person's own words — first-person interviews, own posts, talk abstracts, uploads
+  2_official:    employer / publisher / conference / patent-office pages and press releases
+  3_independent: news and feature articles by independent outlets
+  4_aggregator:  directories, org-chart sites, listicles, scraped profiles
+
+# ---------------------------------------------------------------- never stored (R11)
+never_store: [compensation, contract terms, contact details, home address, family,
+              health, religion, caste, political views, ID numbers]

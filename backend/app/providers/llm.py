@@ -34,7 +34,7 @@ class LLMProvider:
         totals = getattr(self, "_usage_totals", None)
         if totals is None:
             totals = self._usage_totals = {}
-        for k in ("input_tokens", "output_tokens"):
+        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
             if isinstance(usage.get(k), int):
                 totals[k] = totals.get(k, 0) + usage[k]
         totals["calls"] = totals.get("calls", 0) + 1
@@ -56,6 +56,7 @@ class AnthropicProvider(LLMProvider):
     refusal fallback (set ANTHROPIC_FALLBACKS="" to turn it off).
     """
     name = "anthropic"
+    supports_json_schema = True  # structured outputs (output_config.format)
     api_url = "https://api.anthropic.com/v1/messages"
     api_version = "2026-10-21"
     fallback_beta = "server-side-fallback-2026-07-01"
@@ -68,30 +69,50 @@ class AnthropicProvider(LLMProvider):
         self.effort, self.fallbacks = effort, fallbacks
         self.available = bool(api_key)
 
+    @property
+    def use_fallbacks(self) -> bool:
+        # Haiku has no server-side refusal fallback; sending the parameter would fail the request.
+        return bool(self.fallbacks) and "haiku" not in self.model
+
     def headers(self) -> dict:
         h = {"x-api-key": self.api_key, "anthropic-version": self.api_version,
              "content-type": "application/json"}
-        if self.fallbacks:
+        if self.use_fallbacks:
             h["anthropic-beta"] = self.fallback_beta
         return h
 
-    def payload(self, system, messages, max_tokens) -> dict:
-        body = {"model": self.model, "system": system, "messages": messages,
-                "max_tokens": max_tokens + self.thinking_headroom}
+    def payload(self, system, messages, max_tokens, json_schema: dict | None = None) -> dict:
+        # The system prompt (instructions + ontology vocabulary) is identical on every extraction
+        # call, so it is marked for prompt caching: later calls read it at ~10% of the input price.
+        # Below the model's minimum cacheable length the API simply does not cache it.
+        body = {"model": self.model,
+                "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                "messages": messages, "max_tokens": max_tokens + self.thinking_headroom}
+        output_config = {}
         if self.effort:
-            body["output_config"] = {"effort": self.effort}
-        if self.fallbacks:
+            output_config["effort"] = self.effort
+        if json_schema:
+            output_config["format"] = {"type": "json_schema", "schema": json_schema}
+        if output_config:
+            body["output_config"] = output_config
+        if self.use_fallbacks:
             body["fallbacks"] = self.fallbacks
         return body
 
-    def complete(self, system, messages, max_tokens=1024):
+    def complete(self, system, messages, max_tokens=1024, json_schema: dict | None = None):
         if not self.available:
             return super().complete(system, messages, max_tokens)
         try:
             r = httpx.post(self.api_url, timeout=self.timeout, headers=self.headers(),
-                           json=self.payload(system, messages, max_tokens))
+                           json=self.payload(system, messages, max_tokens, json_schema))
         except httpx.HTTPError as e:
             raise LLMRequestError(f"anthropic request failed: {type(e).__name__}") from e
+        if r.status_code == 400 and json_schema:
+            # A schema the API will not compile must not stop the pipeline: retry once as plain
+            # JSON (the reply is still validated item by item) and record that it happened.
+            log.warning("anthropic rejected the output schema, retrying without it: %s", r.text[:300])
+            self.schema_fallbacks = getattr(self, "schema_fallbacks", 0) + 1
+            return self.complete(system, messages, max_tokens)
         if r.status_code >= 400:
             try:
                 err = r.json().get("error", {})
@@ -121,29 +142,47 @@ class OpenAIProvider(LLMProvider):
     # counts against max_tokens; without headroom the visible answer is empty).
     reasoning_headroom = 0
 
-    def __init__(self, api_key: str, model: str, base_url: str = "https://api.openai.com/v1"):
+    def __init__(self, api_key: str, model: str, base_url: str = "https://api.openai.com/v1",
+                 reasoning_headroom: int | None = None, json_schema: bool = False):
         self.api_key, self.model = api_key, model or self.default_model
         self.base_url = base_url.rstrip("/")
         self.available = bool(api_key)
+        if reasoning_headroom:
+            self.reasoning_headroom = reasoning_headroom
+        self.supports_json_schema = json_schema  # opt-in: not every compatible endpoint supports it
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.api_key}"}
 
-    def complete(self, system, messages, max_tokens=1024):
+    def body(self, system, messages, max_tokens, json_schema):
+        b = {"model": self.model, "max_tokens": max_tokens + self.reasoning_headroom, "temperature": 0.1,
+             "messages": [{"role": "system", "content": system}, *messages]}
+        if json_schema:
+            b["response_format"] = {"type": "json_schema",
+                                    "json_schema": {"name": "result", "strict": True, "schema": json_schema}}
+        return b
+
+    def complete(self, system, messages, max_tokens=1024, json_schema: dict | None = None):
         if not self.available:
             return super().complete(system, messages, max_tokens)
-        r = httpx.post(f"{self.base_url}/chat/completions", timeout=300,
-                       headers=self.headers(),
-                       json={"model": self.model, "max_tokens": max_tokens + self.reasoning_headroom,
-                             "temperature": 0.1,
-                             "messages": [{"role": "system", "content": system}, *messages]})
+        try:
+            r = httpx.post(f"{self.base_url}/chat/completions", timeout=600, headers=self.headers(),
+                           json=self.body(system, messages, max_tokens, json_schema))
+        except httpx.HTTPError as e:
+            raise LLMRequestError(f"{self.name} request failed: {type(e).__name__}") from e
         if r.status_code >= 400:
             try:
                 msg = r.json().get("error", {}).get("message", "")
             except ValueError:
                 msg = r.text[:200]
             raise LLMRequestError(f"{self.name} HTTP {r.status_code}: {msg[:300]}")
-        choice = r.json()["choices"][0]
+        data = r.json()
+        u = data.get("usage") or {}
+        self.last_usage = {"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens")}
+        self._record_usage(self.last_usage)
+        if not data.get("choices"):
+            raise LLMRequestError(f"{self.name}: empty response {str(data.get('error') or '')[:200]}")
+        choice = data["choices"][0]
         content = choice["message"].get("content") or ""
         if not content and choice.get("finish_reason") == "length":
             raise LLMRequestError(f"{self.name}: output budget exhausted before an answer (raise max_tokens)")
@@ -172,6 +211,59 @@ class OpenCodeGoProvider(OpenAIProvider):
                 "x-opencode-session": self.session_id}
 
 
+class OpenRouterProvider(OpenAIProvider):
+    """OpenRouter (OpenAI-compatible). Free models may have daily caps and may log prompts —
+    check the model's data policy before sending private uploads."""
+    name = "openrouter"
+    default_model = "nvidia/nemotron-3.5-super-vl:free"
+    reasoning_headroom = 4096
+
+    def __init__(self, api_key: str, model: str, base_url: str = "https://openrouter.ai/api/v1",
+                 reasoning_headroom: int | None = None, json_schema: bool = False):
+        # Never fall back to OpenAI's URL: that would send the OpenRouter key to the wrong host.
+        super().__init__(api_key, model, base_url or "https://openrouter.ai/api/v1", reasoning_headroom, json_schema)
+
+    def headers(self) -> dict:
+        return {**super().headers(), "X-Title": "Vibe Connect"}
+
+    def body(self, system, messages, max_tokens, json_schema):
+        return {**super().body(system, messages, max_tokens, json_schema), "reasoning": {"enabled": True}}
+
+
+class OllamaProvider(LLMProvider):
+    """Local models through Ollama's native /api/chat (nothing leaves the machine).
+
+    The native API is used because it can set the context window (num_ctx) — Ollama's default
+    silently truncates long prompts — accept a JSON schema as ``format``, and turn thinking off."""
+    name = "ollama"
+    supports_json_schema = True
+    default_model = "qwen3:14b"
+
+    def __init__(self, model: str, base_url: str = "http://localhost:11434", num_ctx: int = 16384,
+                 think: bool = False, timeout: float = 1800.0):
+        self.model, self.base_url = model or self.default_model, base_url.rstrip("/")
+        self.num_ctx, self.think, self.timeout = num_ctx, think, timeout
+        self.available = True
+
+    def complete(self, system, messages, max_tokens=1024, json_schema: dict | None = None):
+        body = {"model": self.model, "stream": False, "think": self.think,
+                "messages": [{"role": "system", "content": system}, *messages],
+                "options": {"num_ctx": self.num_ctx, "temperature": 0, "num_predict": max_tokens + 2048},
+                "format": json_schema or "json"}
+        try:
+            r = httpx.post(f"{self.base_url}/api/chat", json=body, timeout=self.timeout)
+        except httpx.HTTPError as e:
+            raise LLMRequestError(f"ollama request failed: {type(e).__name__} (is Ollama running?)") from e
+        if r.status_code >= 400:
+            raise LLMRequestError(f"ollama HTTP {r.status_code}: {r.text[:300]}")
+        data = r.json()
+        self.last_usage = {"input_tokens": data.get("prompt_eval_count"), "output_tokens": data.get("eval_count")}
+        self._record_usage(self.last_usage)
+        if (data.get("prompt_eval_count") or 0) >= self.num_ctx - 16:
+            log.warning("ollama prompt filled the %s-token context window; input may be truncated", self.num_ctx)
+        return (data.get("message") or {}).get("content", "")
+
+
 def parse_json(text: str):
     """Parse the first JSON object/array in an LLM reply (tolerates code fences / prose)."""
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
@@ -190,9 +282,14 @@ def parse_json(text: str):
     raise ValueError("LLM did not return valid JSON")
 
 
-def complete_json(llm: "LLMProvider", system: str, user: str, max_tokens: int = 4096):
-    """Ask for JSON; one repair retry if the first reply does not parse."""
-    reply = llm.complete(system, [{"role": "user", "content": user}], max_tokens=max_tokens)
+def complete_json(llm: "LLMProvider", system: str, user: str, max_tokens: int = 4096,
+                  json_schema: dict | None = None):
+    """Ask for JSON; one repair retry if the first reply does not parse.
+
+    With ``json_schema`` and a provider that supports structured outputs, the reply is
+    constrained to the schema (so the repair retry should never be needed)."""
+    extra = {"json_schema": json_schema} if json_schema and getattr(llm, "supports_json_schema", False) else {}
+    reply = llm.complete(system, [{"role": "user", "content": user}], max_tokens=max_tokens, **extra)
     try:
         return parse_json(reply)
     except ValueError:
@@ -220,7 +317,13 @@ def get_llm_provider(settings: Settings | None = None) -> LLMProvider:
     if p == "anthropic":
         return AnthropicProvider(s.anthropic_api_key, s.llm_model, s.llm_effort, s.anthropic_fallbacks)
     if p == "openai":
-        return OpenAIProvider(s.openai_api_key, s.llm_model, s.openai_base_url)
+        return OpenAIProvider(s.openai_api_key, s.llm_model, s.openai_base_url,
+                              s.llm_reasoning_headroom, s.llm_json_schema)
+    if p == "openrouter":
+        return OpenRouterProvider(s.openrouter_api_key, s.llm_model, s.openrouter_base_url,
+                                  s.llm_reasoning_headroom, s.llm_json_schema)
+    if p == "ollama":
+        return OllamaProvider(s.llm_model, s.ollama_base_url, s.ollama_num_ctx, s.ollama_think)
     if p in ("opencode-go", "opencode_go"):
         global _go_session
         _go_session = _go_session or s.opencode_session_id or f"vibeconnect-{uuid.uuid4()}"

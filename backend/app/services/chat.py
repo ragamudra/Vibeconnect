@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -45,10 +46,13 @@ _INTENTS = {
     "INVENTED": r"\b(patents?|invent(ed|ions?|or)?)\b",
     "WORKED_AT": r"\b(work(ed|s)?|career|jobs?|roles?|compan(y|ies)|employers?|positions?|cdo|head)\b",
     "CO_FOUNDED": r"\b(found(ed|er)|co-?found(ed|er)|ventures?|startups?)\b",
-    "INTERVIEWED_BY": r"\b(interviews?|podcasts?|episodes?)\b",
+    "APPEARED_IN": r"\b(interviews?|podcasts?|episodes?)\b",
     "COLLABORATED_WITH": r"\b(collaborat\w*|co-?inventors?|colleagues?|worked with)\b",
     "RECEIVED": r"\b(awards?|recogni[sz]\w*|honou?rs?)\b",
-    "HAS_SKILL": r"\b(skills?|expertise|good at)\b",
+    "HAS_EXPERTISE_IN": r"\b(skills?|expertise|good at)\b",
+    "ADVISED": r"\b(advis\w*|board|mentor\w*)\b",
+    "STUDIED_AT": r"\b(stud(y|ied)|degree|education|mba|graduat\w*|alma mater)\b",
+    "TAUGHT_AT": r"\b(teach\w*|taught|faculty|lectur\w*)\b",
 }
 _CLAIM_TOPICS = {"patents": "INVENTED", "publications": "AUTHORED", "talks": "SPOKE_AT", "career": "WORKED_AT"}
 _STOP = set("a an the of on at in to for and or is are was were has have had how many much what which who does "
@@ -84,21 +88,29 @@ def _fact_kind(status: str) -> str:
     return "documented_fact" if status in ("verified", "corrected") else "reported_claim"
 
 
-def _opinion_items(db: Session, person: Person, question: str | None) -> list[tuple[Claim, Entity, list]]:
-    """Opinion claims (the person's own quoted views), optionally filtered by topic overlap."""
-    ops = db.scalars(select(Claim).where(Claim.person_id == person.id, Claim.topic == "opinion",
-                                         Claim.status != "rejected")).all()
-    if not ops:
+def _opinion_items(db: Session, person: Person, question: str | None) -> list[tuple[SimpleNamespace, Entity, list]]:
+    """The person's stated views (View nodes), optionally filtered by topic overlap.
+
+    Returns (view, topic, evidence) with ``view`` exposing id / text / stated_date / status / kind."""
+    views = db.scalars(select(Entity).where(Entity.person_id == person.id, Entity.type == "View",
+                                            Entity.status != "rejected")).all()
+    if not views:
         return []
-    evs = evidence_for(db, person.id, "claim", [c.id for c in ops])
+    evs = evidence_for(db, person.id, "entity", [v.id for v in views])
+    abouts = {r.source_entity_id: r.target_entity for r in db.scalars(select(Relationship).where(
+        Relationship.person_id == person.id, Relationship.type == "ABOUT",
+        Relationship.source_entity_id.in_([v.id for v in views])))}
     q = _tokens(question) if question else None
     out = []
-    for c in ops:
-        idea = db.get(Entity, c.entity_id) if c.entity_id else None
-        topic = idea.name if idea else ""
-        if q is not None and not (q & _tokens(f"{topic} {c.text}")):
+    for v in views:
+        attrs = v.attributes or {}
+        topic = abouts.get(v.id)
+        item = SimpleNamespace(id=v.id, text=attrs.get("summary") or v.description or v.name,
+                               stated_date=attrs.get("stated_date"), status=v.status,
+                               kind=attrs.get("kind", "opinion"))
+        if q is not None and not (q & _tokens(f"{topic.name if topic else ''} {item.text}")):
             continue
-        out.append((c, idea, [e for e in evs.get(c.id, []) if e.status != "rejected"]))
+        out.append((item, topic, [e for e in evs.get(v.id, []) if e.status != "rejected"]))
     return out
 
 
@@ -121,7 +133,7 @@ def retrieval_sections(db: Session, person: Person, question: str, qtype: str) -
         s += len(qtokens & _tokens(text)) * 1.0
         return s
 
-    root_rels = [r for r in rels if r.source_entity_id == person.root_entity_id and r.type != "EXPRESSED_OPINION_ON"]
+    root_rels = [r for r in rels if r.source_entity_id == person.root_entity_id and r.type != "STATED"]
     scored = sorted(((rel_score(r), r) for r in root_rels), key=lambda x: -x[0])
     hits = [r for s, r in scored if s > 0]
     # Contextual hits: e.g. "talks at Analytics Vidhya" -> events organised by AV.
@@ -321,7 +333,7 @@ def llm_answer(db: Session, person: Person, question: str, qtype: str, llm, pass
 
     rels = db.scalars(select(Relationship).where(Relationship.person_id == person.id,
                                                  Relationship.source_entity_id == person.root_entity_id,
-                                                 Relationship.type != "EXPRESSED_OPINION_ON",
+                                                 Relationship.type != "STATED",
                                                  Relationship.status != "rejected")).all()
     rel_evs = evidence_for(db, person.id, "relationship", [r.id for r in rels])
     name = person.display_name.split()[0]
@@ -383,17 +395,19 @@ def _short(r: Relationship) -> str:
 
 
 _VERBS = {"WORKED_AT": "worked at", "CO_FOUNDED": "co-founded", "FOUNDED": "founded", "AUTHORED": "authored",
-          "INVENTED": "is a named inventor on", "SPOKE_AT": "spoke at", "INTERVIEWED_BY": "was featured in",
+          "INVENTED": "is a named inventor on", "SPOKE_AT": "spoke at", "APPEARED_IN": "was featured in",
+          "ADVISED": "advised", "BOARD_MEMBER_OF": "is on the board of", "WORKED_WITH": "worked with",
+          "STUDIED_AT": "studied at", "TAUGHT_AT": "taught at", "MEMBER_OF": "is a member of",
+          "BUILT": "built", "ADVOCATES_FOR": "advocates for",
           "COLLABORATED_WITH": "collaborated with", "RECEIVED": "is associated with the recognition",
-          "HAS_SKILL": "has demonstrated expertise in", "EXPRESSED_OPINION_ON": "expressed a view on"}
+          "HAS_EXPERTISE_IN": "has stated expertise in", "STATED": "stated"}
 
 
 def _rel_section(r: Relationship, evs, name: str) -> dict:
     verb = _VERBS.get(r.type, r.type.lower().replace("_", " "))
     role = f" as {r.label}" if r.label and r.type == "WORKED_AT" else ""
-    note = " (inferred from authored work)" if r.type == "HAS_SKILL" else ""
-    kind = "ai_interpretation" if r.type == "HAS_SKILL" else _fact_kind(r.status)
-    return {"kind": kind, "text": f"{name} {verb} {r.target_entity.name}{role}{note}.",
+    kind = _fact_kind(r.status)
+    return {"kind": kind, "text": f"{name} {verb} {r.target_entity.name}{role}.",
             "citations": _cite(evs), "relationship_id": r.id}
 
 

@@ -23,6 +23,9 @@ class SearchResult:
     snippet: str
     published_date: str | None = None
     raw: dict = field(default_factory=dict)
+    # Full page text when the provider returns it (Tavily ``include_raw_content``). Used as the
+    # document body when our own fetch fails (403/502/JS-only pages).
+    content: str = ""
 
 
 class SearchProvider:
@@ -68,10 +71,13 @@ class TavilyProvider(_HttpProvider):
 
     def _search(self, query, limit):
         r = httpx.post("https://api.tavily.com/search", timeout=self.timeout,
-                       json={"api_key": self.api_key, "query": query, "max_results": limit})
+                       json={"api_key": self.api_key, "query": query, "max_results": limit,
+                             "include_raw_content": True})
         r.raise_for_status()
         return [SearchResult(url=i["url"], title=i.get("title", ""), snippet=i.get("content", ""),
-                             published_date=i.get("published_date"), raw=i)
+                             published_date=i.get("published_date"),
+                             raw={k: v for k, v in i.items() if k != "raw_content"},
+                             content=i.get("raw_content") or "")
                 for i in r.json().get("results", [])]
 
 

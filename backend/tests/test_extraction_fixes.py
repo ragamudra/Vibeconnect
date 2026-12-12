@@ -110,7 +110,7 @@ def test_same_numbers_still_deduplicate(client, fake_llm):
         {"kind": "documented_fact", "topic": "experience", "fact_key": "years_experience",
          "text": "Has more than 15 years' experience.", "quote": "Lena Ortiz has over 15 years of experience."}])))
     _post_page(client, pid, owner, "https://bio.example/lena", page)
-    assert len([c for c in _claims(client, pid, owner) if c["topic"] == "experience"]) == 1
+    assert len([c for c in _claims(client, pid, owner) if c["conflict_key"] == "years_experience"]) == 1
 
 
 # ---------- opinions ----------
@@ -119,6 +119,11 @@ OPINION_PAGE = ("In an interview Mara Lind said: \"Evaluation is the real moat f
                 "and nobody ships agents without it.\" The company has state of the art infrastructure. "
                 "A multicultural environment also opens up your horizon to different ways of thinking.")
 MOAT_QUOTE = "Evaluation is the real moat for applied AI teams, and nobody ships agents without it."
+
+
+def _views(client, pid, owner):
+    g = client.get(f"/api/persons/{pid}/graph", headers=H(owner)).json()
+    return [n["data"] for n in g["nodes"] if n["data"]["type"] == "View"]
 
 
 def _opinion(topic, quote, confidence=0.8):
@@ -133,7 +138,7 @@ def test_uncertain_opinions_are_dropped(client, fake_llm):
         # Unquoted paragraph: the model itself is unsure she said it.
         _opinion("Company infrastructure", "A multicultural environment also opens up your horizon", 0.4)])))
     r = _post_page(client, pid, owner, "https://news.example/mara", OPINION_PAGE)
-    ops = [c for c in _claims(client, pid, owner) if c["topic"] == "opinion"]
+    ops = _views(client, pid, owner)
     assert len(ops) == 1
     job = client.get(f"/api/persons/{pid}/research/latest", headers=H(owner)).json()
     assert job["counts"]["opinions_created"] == 1 and job["counts"]["dropped_items"] == 1, r.json()
@@ -147,9 +152,9 @@ def test_same_opinion_quote_is_not_stored_twice(client, fake_llm):
         _opinion("AI evaluation", MOAT_QUOTE), _opinion("Agentic AI in enterprise", MOAT_QUOTE)])))
     _post_page(client, pid, owner, "https://news.example/mara2", OPINION_PAGE)
     _post_page(client, pid, owner, "https://news.example/mara2", OPINION_PAGE + " ")
-    ops = [c for c in _claims(client, pid, owner) if c["topic"] == "opinion"]
+    ops = _views(client, pid, owner)
     assert len(ops) == 1
-    evs = [e for e in _evidence(client, pid, owner) if e["subject_id"] == ops[0]["id"]]
+    evs = [e for e in _evidence(client, pid, owner, "entity") if e["subject_id"] == ops[0]["id"]]
     assert len(evs) == 1
 
 

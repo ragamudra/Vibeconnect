@@ -25,16 +25,11 @@ def utcnow() -> datetime:
 
 
 # ---- Enumerations kept as plain strings so they stay extensible ----
-ENTITY_TYPES = [
-    "Person", "Company", "Product", "Patent", "Publication", "Book", "Interview",
-    "Event", "Award", "Institution", "Idea", "Skill",
-]
-# Relationship types are open-ended; these are the well-known ones the UI styles.
-KNOWN_RELATIONSHIP_TYPES = [
-    "WORKED_AT", "FOUNDED", "CO_FOUNDED", "INVENTED", "AUTHORED", "PUBLISHED",
-    "SPOKE_AT", "COLLABORATED_WITH", "ASSOCIATED_WITH", "EXPRESSED_OPINION_ON",
-    "TAUGHT_AT", "INTERVIEWED_BY", "RECEIVED", "HAS_SKILL",
-]
+# Type vocabularies come from the shared ontology (app/ontology/ontology.yaml).
+from .ontology import entity_types as _entity_types, relationship_types as _relationship_types  # noqa: E402
+
+ENTITY_TYPES = ["Person", *[t for t in _entity_types() if t != "Person"]]
+KNOWN_RELATIONSHIP_TYPES = list(_relationship_types())
 VERIFICATION_STATUSES = ["unverified", "verified", "disputed", "rejected", "corrected"]
 VISIBILITY = ["private", "public_demo"]
 # How a statement is known. Chat answers must keep these apart.
