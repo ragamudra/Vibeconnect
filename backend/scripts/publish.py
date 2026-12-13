@@ -120,6 +120,8 @@ def build_bundle(env: dict[str, str]) -> dict:
     (STAGE / "pyproject.toml").write_text(PYPROJECT.format(deps=deps))
     (STAGE / "vercel.json").write_text(json.dumps(VERCEL_JSON, indent=2) + "\n")
     (STAGE / ".python-version").write_text("3.12\n")
+    # Never upload local env files (the Vercel CLI writes .env.local with a token when linking).
+    (STAGE / ".vercelignore").write_text(".env\n.env.*\n.env.local\n*.pem\n*.key\n")
 
     public = dict(FIXED_SETTINGS)
     public.update({k: env[k] for k in PUBLIC_SETTINGS if env.get(k)})
@@ -151,7 +153,7 @@ def secret_scan(env: dict[str, str], public: dict[str, str]) -> list[str]:
         if not f.is_file() or ".vercel" in f.parts:
             continue
         data = f.read_bytes()
-        if f.name in (".env",) or f.suffix in (".pem", ".key"):
+        if (f.name.startswith(".env") and f.name != "public.env") or f.suffix in (".pem", ".key"):
             problems.append(f"{f.relative_to(STAGE)}: forbidden file")
         text = data.decode("utf-8", "ignore")
         if SECRET.search(text):
@@ -210,9 +212,11 @@ def main() -> None:
     if not (args.preview or args.prod):
         print(f"  not requested. Bundle ready at {STAGE}. Report: {REPORT}")
         return
-    if shutil.which("vercel", path=node_env["PATH"]) is None:
-        raise SystemExit("Vercel CLI not found: install it with `npm i -g vercel`, then `vercel login`.")
-    cmd = ["vercel", "deploy", "--yes"] + (["--prod"] if args.prod else [])
+    # A global install needs admin rights on many Macs; npx runs the Vercel CLI without installing it.
+    vercel = ["vercel"] if shutil.which("vercel", path=node_env["PATH"]) else ["npx", "--yes", "vercel"]
+    if not (STAGE / ".vercel" / "project.json").exists():
+        raise SystemExit(f"Not linked to a Vercel project yet: cd {STAGE} && npx vercel link")
+    cmd = vercel + ["deploy", "--yes"] + (["--prod"] if args.prod else [])
     r = subprocess.run(cmd, cwd=STAGE, env=node_env)
     if r.returncode != 0:
         raise SystemExit("vercel deploy failed (see above).")
