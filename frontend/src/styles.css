@@ -312,7 +312,9 @@ button.chip { cursor: pointer; min-height: 34px; }
 .reply .cited:focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }
 
 /* Admin */
-.topbar-admin { margin-left: auto; }
+.topbar-admin { margin-left: 12px; }
+.topbar-home { margin-left: auto; color: var(--muted, #9aa3b2); font-size: .9rem; }
+.topbar-home:hover { color: var(--text); }
 .page.narrow { max-width: 460px; }
 .admin-list { display: grid; gap: 10px; margin-top: 12px; }
 .admin-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 10px; color: #c9cde0; }

@@ -28,6 +28,7 @@ export default function App() {
           <img src="/favicon.svg" alt="" width={28} height={28} />
           <span>Vibe <b>Connect</b></span>
         </Link>
+        <a href="https://mathangisri.com/apps/vibeconnect/" className="topbar-home">← mathangisri.com</a>
         {admin && <Link to="/admin" className="btn ghost sm topbar-admin">Admin</Link>}
       </header>
       <Routes>
