@@ -70,14 +70,14 @@ export interface IdentitySearchResult {
 export type SectionKind = "documented_fact" | "reported_claim" | "source_excerpt" | "ai_interpretation" | "prediction" | "simulated_argument" | "notice";
 export interface AnswerSection { kind: SectionKind; text: string; citations: EvidenceItem[]; conflict?: boolean;
   assumptions?: string[]; uncertainty?: string }
-export interface ChatAnswer { conversation_id: string; question_type: string; mode: string;
+export interface ChatAnswer { question_type: string; mode: string;
   sections: AnswerSection[]; warnings: string[]; follow_ups?: string[] }
 
 // ---- admin ----
 export interface AdminProfile extends PersonSummary {
   evidence: { unverified: number; verified: number; corrected: number; rejected: number };
   research_cost: ProfileCost | null;
-  chat: { questions: number; questions_today: number; usd: number };
+  chat: { questions: number; questions_today: number; usd: number; days: number; store: string };
   total_usd: number;
   last_job: { status: string; created_at: string; finished_at: string | null } | null;
 }

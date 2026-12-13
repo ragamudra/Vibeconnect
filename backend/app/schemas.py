@@ -22,9 +22,17 @@ class ReviewIn(BaseModel):
     corrections: dict | None = None
 
 
+class ChatTurn(BaseModel):
+    question: str = Field(max_length=1000)
+    answer: str = Field(max_length=6000)
+    question_type: str | None = Field(default=None, max_length=40)
+
+
 class ChatIn(BaseModel):
+    """One question plus the last few turns of this conversation, kept by the browser (the server
+    stores no conversations)."""
     question: str = Field(min_length=2, max_length=1000)
-    conversation_id: str | None = None
+    history: list[ChatTurn] = Field(default_factory=list, max_length=6)
 
 
 class VisibilityIn(BaseModel):

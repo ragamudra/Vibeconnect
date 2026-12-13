@@ -1,3 +1,6 @@
+import sqlite3
+from pathlib import Path
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -8,7 +11,33 @@ class Base(DeclarativeBase):
     pass
 
 
-def make_engine(url: str):
+def sqlite_path(url: str) -> Path:
+    """The file behind a sqlite:/// URL. A relative path is tried from the working directory, then from
+    the folder that holds the ``app`` package (where the publish bundle puts the snapshot)."""
+    raw = url.split(":///", 1)[1].split("?", 1)[0]
+    path = Path(raw)
+    if not path.is_absolute() and not path.exists():
+        alt = Path(__file__).resolve().parents[1] / raw
+        if alt.exists():
+            return alt
+    return path
+
+
+def make_read_only_engine(url: str):
+    """Published site: the snapshot is opened read-only and immutable (no journal, no WAL, no locks);
+    any write fails at the SQLite level, whatever the code above it does."""
+    path = sqlite_path(url).resolve()
+    if not path.exists():
+        raise RuntimeError(f"Read-only database not found: {path.name}")
+    uri = f"file:{path}?mode=ro&immutable=1"
+    return create_engine("sqlite://", creator=lambda: sqlite3.connect(uri, uri=True, check_same_thread=False))
+
+
+def make_engine(url: str, read_only: bool = False):
+    if read_only:
+        if not url.startswith("sqlite"):
+            raise RuntimeError("READ_ONLY needs a SQLite snapshot")
+        return make_read_only_engine(url)
     kwargs = {}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
@@ -22,7 +51,7 @@ def make_engine(url: str):
     return engine
 
 
-engine = make_engine(get_settings().database_url)
+engine = make_engine(get_settings().database_url, read_only=get_settings().read_only)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 

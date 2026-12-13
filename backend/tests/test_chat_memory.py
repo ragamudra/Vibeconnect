@@ -41,8 +41,10 @@ def test_history_reaches_the_model_and_follow_up_keeps_context(client, fake_llm)
     owner = {}
     a1 = client.post(f"/api/persons/{slug}/chat", json={"question": "What views has she shared?"}, headers=owner).json()
     assert "CONVERSATION SO FAR" not in seen[-1]          # first turn: no history
+    turn = {"question": "What views has she shared?", "answer": " ".join(s["text"] for s in a1["sections"]),
+            "question_type": a1["question_type"]}                 # the browser keeps the conversation
     a2 = client.post(f"/api/persons/{slug}/chat", headers=owner,
-                     json={"question": "Why?", "conversation_id": a1["conversation_id"]}).json()
+                     json={"question": "Why?", "history": [turn]}).json()
     assert "CONVERSATION SO FAR\nVisitor: What views has she shared?" in seen[-1]
     assert a2["question_type"] == a1["question_type"] == "opinion"   # "why?" inherits the topic
     for a in (a1, a2):                                     # model follow-ups pass the private filter
@@ -105,3 +107,23 @@ def test_fallback_is_one_sentence_per_entity(client, fake_llm):
         db.delete(org); db.delete(src); db.commit(); db.close()
     assert out["mode"] == "retrieval" and len(texts) == 1
     assert "worked at and co-founded Quillon Labs (CEO & Co-Founder)" in texts[0]
+
+
+def test_normal_answers_request_a_schema_with_required_kind(client, fake_llm):
+    schemas = []
+    from app.providers import llm as llm_mod
+    orig = chat.complete_json
+
+    def spy(llm, system, user, **kw):
+        schemas.append(kw.get("json_schema"))
+        return orig(llm, system, user, **kw)
+    chat.complete_json = spy
+    try:
+        fake_llm(lambda system, user: json.dumps({"sections": [{"kind": "notice", "text": "ok", "cite": []}]}))
+        db, person = _demo()
+        chat.answer(db, person, "Where does she work?")
+        db.close()
+    finally:
+        chat.complete_json = orig
+    s = schemas[0]["properties"]["sections"]["items"]
+    assert "kind" in s["required"] and "documented_fact" in s["properties"]["kind"]["enum"]

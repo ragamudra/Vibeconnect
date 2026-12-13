@@ -70,10 +70,15 @@ def test_chat_surfaces_conflicts(client):
     assert any(s.get("conflict") for s in r["sections"])
 
 
-def test_chat_history_is_per_user(client):
-    _ask(client, "Which books did she write?")
-    assert client.get(f"/api/persons/{DEMO}/chat/history", headers=H("chatter")).json()["messages"]
-    assert client.get(f"/api/persons/{DEMO}/chat/history", headers=H("someone-else")).json()["messages"] == []
+def test_chat_stores_no_conversation(client):
+    from app.db import SessionLocal
+    from app.models import Conversation, Message
+    with SessionLocal() as s:
+        before = (s.query(Conversation).count(), s.query(Message).count())
+    r = _ask(client, "Which books did she write?")
+    assert "conversation_id" not in r and "message_id" not in r
+    with SessionLocal() as s:
+        assert (s.query(Conversation).count(), s.query(Message).count()) == before
 
 
 def test_verification_drops_uncited_facts():

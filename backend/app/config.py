@@ -2,12 +2,13 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
+    # public.env: non-secret settings written by the publish script into the deploy bundle (never secrets).
+    model_config = SettingsConfigDict(env_file=("public.env", ".env", "../.env"), extra="ignore")
 
     database_url: str = "sqlite:///./vibeconnect.db"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -22,6 +23,14 @@ class Settings(BaseSettings):
     # Chat spend limits for visitors (admins are exempt): questions per visitor per day, and in total per day.
     chat_daily_limit: int = 20
     chat_global_daily_limit: int = 500
+    # Published site (Vercel): the database is a read-only snapshot, only public read routes and chat
+    # exist, admin keys are ignored. Never set on the Mac.
+    read_only: bool = False
+    # Chat counters (limits + admin usage). Upstash Redis REST; Vercel's Upstash integration sets KV_REST_API_*.
+    # Empty = in-memory counters (fine on one machine). Visitor IPs are stored only as keyed hashes.
+    upstash_redis_rest_url: str = Field("", validation_alias=AliasChoices("UPSTASH_REDIS_REST_URL", "KV_REST_API_URL"))
+    upstash_redis_rest_token: str = Field("", validation_alias=AliasChoices("UPSTASH_REDIS_REST_TOKEN",
+                                                                          "KV_REST_API_TOKEN"))
 
     search_provider: str = "none"  # none | tavily | serper | brave
     search_api_key: str = ""
@@ -101,11 +110,18 @@ class Settings(BaseSettings):
 
     @field_validator("anthropic_api_key", "openai_api_key", "opencode_api_key", "embedding_api_key",
                      "openrouter_api_key",
-                     "search_api_key", "youtube_api_key", "patent_ops_key", "patent_ops_secret")
+                     "search_api_key", "youtube_api_key", "patent_ops_key", "patent_ops_secret",
+                     "upstash_redis_rest_url", "upstash_redis_rest_token")
     @classmethod
     def _strip_key(cls, v: str) -> str:
         # Pasted keys often carry a stray space/newline, which is an illegal HTTP header value.
         return (v or "").strip()
+
+    @model_validator(mode="after")
+    def _read_only_writes_nothing(self):
+        if self.read_only:
+            self.llm_cache = False  # the published bundle's filesystem is not ours to write
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

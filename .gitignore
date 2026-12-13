@@ -10,3 +10,4 @@ frontend/dist/
 .DS_Store
 *.tsbuildinfo
 backend/data/
+build/

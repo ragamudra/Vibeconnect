@@ -213,6 +213,11 @@ Optional keys, all kept in `.env` only: `SEARCH_API_KEY` (Tavily), `YOUTUBE_API_
 
   It also downgrades "documented fact" to "reported claim" unless a person has verified the evidence. If the LLM fails or nothing passes, the answer falls back to retrieval.
 - **Without an LLM:** answers are composed from the graph, with opinions only from quoted statements, timelines that include dated statements, and verbatim source passages.
+- **No stored conversations.** The browser keeps the conversation (the last 3 turns go with each
+  question) and the server stores nothing a visitor says, on the Mac and on the published site alike. Only
+  counters are kept: questions per visitor per day (IP as a keyed hash, expires after 2 days), questions in
+  total per day, and per-profile questions and estimated spend (90 days) for the admin page. Logs never
+  contain the question text.
 
 ## Admin panel and public access
 
@@ -222,7 +227,8 @@ A published site has two kinds of visitor:
   (a read-only list of the public sources). They cannot create profiles, run research or change data,
   and never see costs. Chat is limited to `CHAT_DAILY_LIMIT` questions per visitor per day and
   `CHAT_GLOBAL_DAILY_LIMIT` in total.
-- **Admins** sign in at `/admin` with `ADMIN_KEY` from `.env` (kept only for that browser tab). They see
+- **Admins** sign in at `/admin` on the Mac with `ADMIN_KEY` from `.env` (kept for the tab, or remembered
+  on that computer until sign-out). The published site has no admin. They see
   every profile with its research and chat spend, and create profiles (`/new`). Each profile has one
   admin page:
   1. **Name variations**: the spellings research searches with (web and patent registry). Suggestions
@@ -235,7 +241,45 @@ A published site has two kinds of visitor:
 **Export a profile's sources** (the Sources tab) as Markdown, CSV and HTML, e.g. for a personal website:
 `.venv/bin/python backend/scripts/export_sources.py <slug>` writes `backend/data/exports/<slug>-sources.*`.
 
+Start and stop the local app with the Desktop shortcuts or `./start-local.sh` / `./start-local.sh stop`.
+
 Generate a key without printing it: `python -c "import secrets;print('ADMIN_KEY='+secrets.token_urlsafe(32))" >> .env`.
+
+## Publishing (Vercel)
+
+The Mac is where profiles are made (admin, research, all keys); Vercel serves a read-only copy.
+
+```
+.venv/bin/python backend/scripts/publish.py            # build and check only
+.venv/bin/python backend/scripts/publish.py --preview  # deploy a preview URL
+.venv/bin/python backend/scripts/publish.py --prod     # deploy the live site
+```
+
+1. **Tests** must pass. 2. **Website** production build. 3. **Snapshot**
+   (`backend/scripts/build_public_db.py`): a *fresh* SQLite file filled from an explicit allowlist of
+   tables and columns, Published profiles only. Chats, visitors, research jobs and identity searches are
+   empty; owner, reviewer notes, fetch errors and full page text are blank. It refuses to run if a table
+   or column is not classified, and checks `integrity_check`, `foreign_key_check`, private-profile
+   leakage and secret patterns; written with `journal_mode=DELETE` (no WAL files). 4. **Bundle** in
+   `build/vercel/` (git-ignored): app code, snapshot, website, pinned requirements and `public.env`
+   (non-secret settings only, including `READ_ONLY=true`). 5. **Size**: the pinned packages are installed
+   for Linux and the function is measured against Vercel's 500 MB limit. 6. **Secret scan** of every file
+   for key patterns and for the values of secret-named `.env` settings. 7. **Deploy** with the Vercel CLI.
+
+In read-only mode the database is opened `mode=ro&immutable=1`, the admin key is ignored, no startup
+writes happen, API docs are off, and only these routes exist (`backend/app/public_api.py`); everything
+else answers 404:
+
+| Method | Route |
+|---|---|
+| GET | `/api/health`, `/api/meta`, `/api/identity/providers` |
+| GET | `/api/persons`, `/api/persons/{ref}`, `/{ref}/graph`, `/{ref}/entities/{id}`, `/{ref}/evidence`, `/{ref}/sources`, `/{ref}/claims` |
+| POST | `/api/persons/{ref}/chat` |
+| GET | website pages and static files (anything outside `/api`) |
+
+Secrets on Vercel (project settings, never in the bundle): `ANTHROPIC_API_KEY`, and the Upstash
+`KV_REST_API_URL` / `KV_REST_API_TOKEN` added by Vercel's Upstash integration. Set a monthly spend limit
+on the Anthropic key in the Anthropic console.
 
 ## Architecture
 

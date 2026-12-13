@@ -16,15 +16,24 @@ from .providers.llm import get_llm_provider
 from .providers.search import get_search_provider
 from .ontology import version as ontology_version
 from .ontology.normalize import apply_ontology_all
+from .public_api import PublicOnlyMiddleware
 from .services.access import AdminMiddleware
 from .seed.loader import seed_all
 
 logging.basicConfig(level=logging.INFO)
-FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+# Built website: frontend/dist in the repo, or public/ next to the app package in the publish bundle.
+_HERE = Path(__file__).resolve()
+FRONTEND_DIST = next((d for d in (_HERE.parents[1] / "public", _HERE.parents[2] / "frontend" / "dist")
+                      if (d / "index.html").exists()), _HERE.parents[2] / "frontend" / "dist")
+READ_ONLY = get_settings().read_only
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if READ_ONLY:  # published snapshot: already built and checked by the publish script; write nothing
+        logging.getLogger(__name__).info("read-only mode: public routes only")
+        yield
+        return
     Base.metadata.create_all(engine)
     if engine.url.get_backend_name() == "sqlite":
         added = add_missing_columns(engine)
@@ -40,11 +49,14 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Vibe Connect API", version="0.1.0", lifespan=lifespan)
+_docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if READ_ONLY else {}
+app = FastAPI(title="Vibe Connect API", version="0.1.0", lifespan=lifespan, **_docs)
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origin_list, allow_credentials=False,
                    allow_methods=["*"], allow_headers=["*"])
 app.add_middleware(AdminMiddleware)
-for r in (identity.router, persons.router, evidence.router, chat.router, admin.router):
+if READ_ONLY:
+    app.add_middleware(PublicOnlyMiddleware)  # outermost: unknown routes never reach the app
+for r in (identity.router, persons.router, evidence.router, chat.router, *(() if READ_ONLY else (admin.router,))):
     app.include_router(r)
 
 

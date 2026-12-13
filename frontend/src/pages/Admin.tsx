@@ -11,6 +11,7 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
   const [ok, setOk] = useState<boolean | null>(adminKey() ? null : false);
   const [key, setKey] = useState("");
   const [err, setErr] = useState("");
+  const [remember, setRemember] = useState(true);
   useEffect(() => {
     if (!adminKey()) return;
     api.get("/api/admin/check").then(() => setOk(true)).catch(() => { clearAdminKey(); setOk(false); });
@@ -18,7 +19,7 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
   async function submit(e: FormEvent) {
     e.preventDefault(); setErr("");
     // Accept the key alone or the whole line copied from .env (ADMIN_KEY=..., with or without quotes).
-    setAdminKey(key.trim().replace(/^ADMIN_KEY\s*=\s*/, "").replace(/^["']|["']$/g, "").trim());
+    setAdminKey(key.trim().replace(/^ADMIN_KEY\s*=\s*/, "").replace(/^["']|["']$/g, "").trim(), remember);
     try { await api.get("/api/admin/check"); setOk(true); window.dispatchEvent(new Event("vc-admin")); }
     catch { clearAdminKey(); setErr("That key is not valid."); }
   }
@@ -27,8 +28,12 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
     <main className="page narrow">
       <form className="card" onSubmit={submit}>
         <h2>Admin sign-in</h2>
-        <p className="muted small">Enter the admin key from the server's .env file (ADMIN_KEY). It is kept only for this browser tab.</p>
+        <p className="muted small">Enter the admin key from the server's .env file (ADMIN_KEY).</p>
         <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Admin key" aria-label="Admin key" />
+        <label className="small muted" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8 }}>
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} style={{ width: "auto" }} />
+          Remember on this computer (until you sign out)
+        </label>
         {err && <p className="error small">{err}</p>}
         <div className="row" style={{ marginTop: 10 }}><button className="btn primary" disabled={!key.trim()}>Sign in</button></div>
       </form>
@@ -78,7 +83,9 @@ export default function AdminHome() {
               <span><b>{p.stats.entities}</b> nodes · <b>{p.stats.relationships}</b> links</span>
               <span><b>{p.evidence.verified + p.evidence.corrected}</b> reviewed · <b>{p.evidence.unverified}</b> not yet</span>
               <span>Research <b>{usd(p.research_cost?.usd ?? 0)}</b>{p.research_cost ? ` · ${p.research_cost.runs} run${p.research_cost.runs === 1 ? "" : "s"}` : ""}</span>
-              <span>Chat <b>{usd(p.chat.usd)}</b> · {p.chat.questions} questions ({p.chat.questions_today} today)</span>
+              <span title={p.chat.store === "upstash" ? "Counted on the published site" : "Counted on this computer only"}>
+                Chat <b>{usd(p.chat.usd)}</b> · {p.chat.questions} questions in {p.chat.days} days ({p.chat.questions_today} today)
+                {p.chat.store !== "upstash" && <span className="muted"> · this computer only</span>}</span>
               <span>Total <b>{usd(p.total_usd)}</b></span>
               {p.last_job && <span className="muted">Last research: {p.last_job.status}{p.last_job.finished_at ? ` · ${p.last_job.finished_at.slice(0, 10)}` : ""}</span>}
             </div>

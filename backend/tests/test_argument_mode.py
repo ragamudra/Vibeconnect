@@ -102,5 +102,5 @@ def test_visitors_never_see_running_costs(client, fake_llm):
     db.close()
     r = client.post(f"/api/persons/{slug}/chat", json={"question": "What does she think about AI?"})
     assert r.status_code == 200 and "cost" not in r.json() and "usage" not in r.json()
-    h = client.get(f"/api/persons/{slug}/chat/history").json()
-    assert all("cost" not in m["payload"] and "usage" not in m["payload"] for m in h["messages"])
+    h = client.get(f"/api/persons/{slug}/chat/history")   # no stored conversations to read back
+    assert h.status_code == 404 or '"messages"' not in h.text

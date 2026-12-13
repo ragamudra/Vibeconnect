@@ -1,8 +1,6 @@
 """Admin-only endpoints: every profile with its costs, and the name variations used for research.
 
 All routes require ``X-Admin-Key`` (see services/access.py). Visitors never see costs."""
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -10,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import Evidence, Message, Person, ResearchJob
+from ..models import Evidence, Person, ResearchJob
+from ..services import counters
 from ..services.access import current_user_id, load_person, require_admin
 from ..services.costs import total_cost
 from ..services.name_variants import clean_aliases, overview
@@ -27,7 +26,7 @@ class AliasesIn(BaseModel):
 @router.get("/check")
 def check():
     s = get_settings()
-    return {"admin": True, "chat_daily_limit": s.chat_daily_limit,
+    return {"admin": True, "chat_daily_limit": s.chat_daily_limit, "counters": counters.store().name,
             "chat_global_daily_limit": s.chat_global_daily_limit, "open_signup": s.open_signup}
 
 
@@ -37,14 +36,10 @@ def evidence_totals(db: Session, person_id: str) -> dict:
     return {k: rows.get(k, 0) for k in ("unverified", "verified", "corrected", "rejected")}
 
 
-def chat_stats(db: Session, person_id: str) -> dict:
-    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
-    msgs = db.scalars(select(Message).where(Message.person_id == person_id)).all()
-    answers = [m for m in msgs if m.role == "assistant"]
-    usd = sum(float(((m.payload or {}).get("cost") or {}).get("usd") or 0) for m in answers)
-    return {"questions": sum(m.role == "user" for m in msgs),
-            "questions_today": sum(m.role == "user" and m.created_at >= start for m in msgs),
-            "usd": round(usd, 4)}
+def chat_stats(person_id: str) -> dict:
+    """Questions and estimated chat spend over the last 30 days, from the chat counters (Upstash when
+    configured, so the Mac's admin page shows the published site's numbers)."""
+    return counters.usage(person_id)
 
 
 @router.get("/profiles")
@@ -55,7 +50,7 @@ def profiles(db: Session = Depends(get_db), user_id=Depends(current_user_id)):
                           .order_by(ResearchJob.created_at.desc())).all()
         payloads = [job_payload(j) for j in jobs]
         research = total_cost([x["cost"] for x in payloads]) if payloads else None
-        chat = chat_stats(db, p.id)
+        chat = chat_stats(p.id)
         last = payloads[0] if payloads else None
         out.append({**person_summary(db, p, user_id),
                     "evidence": evidence_totals(db, p.id),

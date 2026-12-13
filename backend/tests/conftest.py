@@ -23,6 +23,9 @@ os.environ["BQ_PROJECT_ID"] = ""
 os.environ["YOUTUBE_API_KEY"] = ""                  # video metadata off
 os.environ["WAYBACK_FALLBACK"] = "false"            # archive.org lookups off
 os.environ["PATENT_CACHE_DIR"] = f"{_tmp}/patent_cache"
+for _k in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "KV_REST_API_URL", "KV_REST_API_TOKEN"):
+    os.environ[_k] = ""                             # chat counters in memory, never the real Upstash
+os.environ["READ_ONLY"] = "false"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402

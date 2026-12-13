@@ -328,3 +328,5 @@ button.chip { cursor: pointer; min-height: 34px; }
 .conflict-group { margin: 10px 0; }
 .chip-x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 0 0 4px; }
 .chip-x:hover { color: var(--bad); }
+.chat-input .btn { white-space: nowrap; flex-shrink: 0; }
+.interrupted { display: flex; align-items: center; gap: 8px; }

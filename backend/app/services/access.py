@@ -32,7 +32,10 @@ _ADMIN: ContextVar[bool] = ContextVar("vibeconnect_admin", default=False)
 
 
 def key_is_valid(key: str | None) -> bool:
-    expected = get_settings().admin_key
+    s = get_settings()
+    if s.read_only:  # the published site has no admin, whatever key is sent or configured
+        return False
+    expected = s.admin_key
     return bool(expected) and bool(key) and hmac.compare_digest(key.encode(), expected.encode())
 
 
@@ -141,6 +144,8 @@ def current_user_id(x_user_id: str | None = Header(default=None), db: Session = 
     if not x_user_id:
         return None
     uid = x_user_id.strip()[:64]
+    if get_settings().read_only:  # nothing is written on the published site
+        return uid
     if not db.get(User, uid):
         db.add(User(id=uid))
         db.commit()

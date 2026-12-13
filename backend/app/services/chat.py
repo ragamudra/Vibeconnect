@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Claim, Conversation, Entity, Message, Person, Relationship
+from ..models import Claim, Entity, Person, Relationship
 from ..providers.llm import complete_json, get_chat_llm_provider
 from .costs import usage_cost
 from .evidence import evidence_for
@@ -286,7 +286,7 @@ def answer(db: Session, person: Person, question: str, history: list[dict] | Non
             try:
                 extras: dict = {}
                 raw = llm_answer(db, person, question, qtype, llm, passages, history=history,
-                                 search_q=search_q, extras=extras, retry=attempt == 2)
+                                 search_q=search_q, extras=extras, retry=attempt == 2, json_schema=CHAT_SCHEMA)
                 sections, warnings = verify_sections(raw, question_type=qtype)
                 if any(s["kind"] != "notice" for s in sections):
                     usage = llm.usage_totals()
@@ -294,10 +294,11 @@ def answer(db: Session, person: Person, question: str, history: list[dict] | Non
                             "follow_ups": extras.get("follow_ups") or suggest_follow_ups(db, person, search_q, qtype),
                             "usage": usage, "cost": usage_cost(getattr(llm, "model", ""), usage),
                             "attempts": attempt}
-                log.warning("chat attempt %s unverifiable for %r: %s | raw kinds %s", attempt, question[:80],
+                # Never log what the visitor asked: only that an attempt failed and why.
+                log.warning("chat attempt %s unverifiable for %s: %s | raw kinds %s", attempt, person.slug,
                             warnings or "no cited statements", [x.get("kind") for x in raw])
             except Exception as exc:  # provider down, bad JSON, etc.
-                log.warning("LLM chat attempt %s failed: %s", attempt, exc)
+                log.warning("LLM chat attempt %s failed for %s: %s", attempt, person.slug, type(exc).__name__)
         graph_sections.insert(0, {"kind": "notice", "citations": [], "text":
                                   "I couldn't put together a full answer, so here is what the sources record:"})
 
@@ -387,6 +388,23 @@ _GUIDE = {
                     "evidence does not cover; for working-style questions, describe professional styles that "
                     "could complement this person. Any judgement is an ai_interpretation grounded in cited, "
                     "observable professional evidence only; never assess personality or character.",
+}
+
+
+# Structured output for normal answers: the API guarantees every section has a valid kind (without it the
+# model occasionally drops "kind" and the whole reply fails verification).
+CHAT_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["sections", "follow_ups"],
+    "properties": {"follow_ups": {"type": "array", "items": {"type": "string"}},
+                   "sections": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False,
+        "required": ["kind", "text", "cite", "assumptions", "uncertainty"],
+        "properties": {"kind": {"type": "string", "enum": ["documented_fact", "reported_claim", "ai_interpretation",
+                                                           "prediction", "notice"]},
+                       "text": {"type": "string"},
+                       "cite": {"type": "array", "items": {"type": "string"}},
+                       "assumptions": {"type": "array", "items": {"type": "string"}},
+                       "uncertainty": {"type": "string"}}}}},
 }
 
 
@@ -533,7 +551,7 @@ def argument_answer(db: Session, person: Person, question: str, llm, history: li
             if x["kind"] == "simulated_argument" and not x["citations"]:
                 x["citations"] = list(basis)
     except Exception as exc:  # provider down, bad JSON
-        log.warning("argument generation failed: %s", exc)
+        log.warning("argument generation failed for %s: %s", person.slug, type(exc).__name__)
         raw = []
     sections, warnings = verify_sections(raw, question_type="argument")
     body = [s for s in sections if s["kind"] != "notice"]
@@ -666,18 +684,7 @@ def _rel_section(r: Relationship, evs, name: str) -> dict:
             "citations": _cite(evs), "relationship_id": r.id}
 
 
-def get_or_create_conversation(db: Session, person: Person, user_id: str | None, conversation_id: str | None):
-    if conversation_id:
-        conv = db.get(Conversation, conversation_id)
-        if conv and conv.person_id == person.id and conv.user_id == user_id:
-            return conv
-    conv = Conversation(person_id=person.id, user_id=user_id)
-    db.add(conv)
-    db.flush()
-    return conv
-
-
-# Running costs are kept with each stored answer (for the admin area) but never sent to visitors.
+# Running costs go to the admin usage counters but are never sent to visitors.
 INTERNAL_KEYS = ("cost", "usage", "attempts")
 
 
@@ -685,28 +692,21 @@ def public_payload(payload: dict) -> dict:
     return {k: v for k, v in (payload or {}).items() if k not in INTERNAL_KEYS}
 
 
-def conversation_history(db: Session, conversation_id: str) -> list[dict]:
-    """The last few question/answer turns of a conversation, oldest first."""
-    msgs = db.scalars(select(Message).where(Message.conversation_id == conversation_id)
-                      .order_by(Message.created_at.desc()).limit(HISTORY_TURNS * 2)).all()[::-1]
-    turns, q = [], None
-    for m in msgs:
-        if m.role == "user":
-            q = m.content
-        elif q is not None:
-            turns.append({"question": q, "answer": m.content,
-                          "question_type": (m.payload or {}).get("question_type")})
-            q = None
-    return turns
+def clean_history(turns: list[dict] | None) -> list[dict]:
+    """Earlier turns sent by the browser (the server keeps no conversations): last few, trimmed."""
+    out = []
+    for h in (turns or [])[-HISTORY_TURNS:]:
+        q, a = str(h.get("question") or "").strip(), str(h.get("answer") or "").strip()
+        if q and a:
+            out.append({"question": q[:1000], "answer": a[:HISTORY_CHARS * 2],
+                        "question_type": str(h.get("question_type") or "")[:40] or None})
+    return out
 
 
-def ask(db: Session, person: Person, user_id: str | None, question: str, conversation_id: str | None = None) -> dict:
-    conv = get_or_create_conversation(db, person, user_id, conversation_id)
-    history = conversation_history(db, conv.id)
-    db.add(Message(conversation_id=conv.id, person_id=person.id, role="user", content=question))
-    result = answer(db, person, question, history=history)
-    text = "\n".join(s["text"] for s in result["sections"])
-    msg = Message(conversation_id=conv.id, person_id=person.id, role="assistant", content=text, payload=result)
-    db.add(msg)
-    db.commit()
-    return {"conversation_id": conv.id, "message_id": msg.id, **public_payload(result)}
+def ask(db: Session, person: Person, question: str, history: list[dict] | None = None) -> dict:
+    """Answer one question. Nothing is written: memory comes from the browser, and only a question
+    count and the estimated spend are recorded (counters.record_usage)."""
+    from .counters import record_usage
+    result = answer(db, person, question, history=clean_history(history))
+    record_usage(person.id, float(((result.get("cost") or {}).get("usd")) or 0))
+    return public_payload(result)

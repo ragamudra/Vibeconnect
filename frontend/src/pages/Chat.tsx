@@ -1,20 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api } from "../lib/api";
+import { newChat, sendQuestion, useChat } from "../lib/chatStore";
 import type { AnswerSection, ChatAnswer } from "../lib/types";
 import { KindBadge, StatusBadge } from "../components/Badges";
 import { usePerson } from "./PersonLayout";
 import ChatReply from "../components/ChatReply";
 
-interface Msg { role: "user" | "assistant"; content: string; answer?: ChatAnswer }
-
 export default function Chat() {
   const { person } = usePerson();
   const first = person.display_name.split(" ")[0];
-  const [msgs, setMsgs] = useState<Msg[]>([]);
-  const [conv, setConv] = useState<string | null>(null);
+  // Conversation state lives in lib/chatStore (this browser only), so it survives leaving this tab.
+  const { msgs, busy, error: err } = useChat(person.slug);
   const [q, setQ] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
   const end = useRef<HTMLDivElement>(null);
   // Audit view: the labelled, section-by-section answer (moves to the admin area later).
   const audit = new URLSearchParams(window.location.search).has("audit");
@@ -30,24 +26,13 @@ export default function Chat() {
     `What are three plausible career moves for ${first}?`,
   ];
 
-  useEffect(() => {
-    api.get<{ conversation_id: string | null; messages: { role: "user" | "assistant"; content: string; payload: ChatAnswer }[] }>(
-      `/api/persons/${person.slug}/chat/history`).then((h) => {
-      setConv(h.conversation_id);
-      setMsgs(h.messages.map((m) => ({ role: m.role, content: m.content, answer: m.role === "assistant" ? m.payload : undefined })));
-    }).catch(() => {});
-  }, [person.slug]);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, busy]);
 
   async function send(question: string) {
     if (!question.trim() || busy) return;
-    setErr(""); setBusy(true); setQ("");
-    setMsgs((m) => [...m, { role: "user", content: question }]);
-    try {
-      const a = await api.post<ChatAnswer>(`/api/persons/${person.slug}/chat`, { question, conversation_id: conv });
-      setConv(a.conversation_id);
-      setMsgs((m) => [...m, { role: "assistant", content: "", answer: a }]);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); input.current?.focus(); }
+    setQ("");
+    await sendQuestion(person.slug, question);
+    input.current?.focus();
   }
   const submit = (e: FormEvent) => { e.preventDefault(); send(q); };
   const last = msgs[msgs.length - 1];
@@ -70,10 +55,16 @@ export default function Chat() {
             <button key={f} className="chip" onClick={() => send(f)}>{f}</button>)}</div>
         )}
         {busy && <div className="bubble bot typing"><span /><span /><span /></div>}
-        {err && <p className="error small">{err}</p>}
+        {!busy && last?.role === "user" && (
+          <div className="interrupted small muted">
+            {err || "This answer was interrupted."}{" "}
+            <button className="btn sm" onClick={() => sendQuestion(person.slug, last.content, true)}>Ask again</button>
+          </div>)}
         <div ref={end} />
       </div>
       <form className="chat-input" onSubmit={submit}>
+        {msgs.length > 0 && <button type="button" className="btn ghost sm" disabled={busy} title="Start a new conversation"
+          onClick={() => { newChat(person.slug); input.current?.focus(); }}>New chat</button>}
         <input ref={input} autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Ask about ${first}…`} aria-label="Question" maxLength={1000} />
         <button className="btn primary" disabled={busy || q.trim().length < 2}>Ask</button>
       </form>

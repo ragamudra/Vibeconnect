@@ -9,11 +9,15 @@ export function userId(): string {
   return id;
 }
 
-// Admin key: kept only for this browser tab (sessionStorage), sent as X-Admin-Key. Never in code or URLs.
+// Admin key: sent as X-Admin-Key, never in code or URLs. Kept for this tab only (sessionStorage), or,
+// with "Remember on this computer", in this browser until sign-out (localStorage).
 const ADMIN = "vc_admin_key";
-export const adminKey = () => sessionStorage.getItem(ADMIN) ?? "";
-export const setAdminKey = (k: string) => sessionStorage.setItem(ADMIN, k);
-export const clearAdminKey = () => sessionStorage.removeItem(ADMIN);
+export const adminKey = () => sessionStorage.getItem(ADMIN) ?? localStorage.getItem(ADMIN) ?? "";
+export const setAdminKey = (k: string, remember = false) => {
+  clearAdminKey();
+  (remember ? localStorage : sessionStorage).setItem(ADMIN, k);
+};
+export const clearAdminKey = () => { sessionStorage.removeItem(ADMIN); localStorage.removeItem(ADMIN); };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
