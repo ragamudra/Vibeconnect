@@ -1,4 +1,5 @@
-// Thin API client. The browser keeps a random user id (placeholder for real auth).
+// Thin API client. The browser keeps a random user id (placeholder for real auth; also the "visitor" in
+// the usage numbers) and a random session id.
 const KEY = "vc_user_id";
 export function userId(): string {
   let id = localStorage.getItem(KEY);
@@ -7,6 +8,24 @@ export function userId(): string {
     localStorage.setItem(KEY, id);
   }
   return id;
+}
+
+// Session: one visit to the site, ended by 30 minutes without activity. Random; for the usage numbers.
+const SESSION = "vc_session";
+const IDLE_MS = 30 * 60 * 1000;
+export function sessionId(): string {
+  let s: { id: string; at: number } | null = null;
+  try { s = JSON.parse(localStorage.getItem(SESSION) || "null"); } catch { /* start a new one */ }
+  if (!s || Date.now() - s.at > IDLE_MS) s = { id: crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : Math.random().toString(36).slice(2) + Date.now(), at: 0 };
+  s.at = Date.now();
+  try { localStorage.setItem(SESSION, JSON.stringify(s)); } catch { /* private mode */ }
+  return s.id;
+}
+
+/** Count a page view (not for admins). Fire and forget. */
+export function countVisit() {
+  if (adminKey()) return;
+  fetch("/api/visit", { method: "POST", keepalive: true, headers: { "X-User-Id": userId(), "X-Session-Id": sessionId() } }).catch(() => {});
 }
 
 // Admin key: sent as X-Admin-Key, never in code or URLs. Kept for this tab only (sessionStorage), or,
@@ -26,7 +45,7 @@ export class ApiError extends Error {
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: { "Content-Type": "application/json", "X-User-Id": userId(), ...(adminKey() ? { "X-Admin-Key": adminKey() } : {}) },
+    headers: { "Content-Type": "application/json", "X-User-Id": userId(), "X-Session-Id": sessionId(), ...(adminKey() ? { "X-Admin-Key": adminKey() } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.headers.get("X-Admin-Key-Invalid")) {   // stored key is wrong or locked out: forget it

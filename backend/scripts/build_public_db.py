@@ -57,7 +57,8 @@ BLANK: dict[str, dict[str, object]] = {
 # order matters for foreign keys
 ORDER = ["persons", "sources", "entities", "relationships", "claims", "evidence", "source_chunks"]
 # tables that exist in the published file but are always empty
-EMPTY = {"users", "conversations", "messages", "research_jobs", "identity_searches"}
+EMPTY = {"users", "conversations", "messages", "research_jobs", "identity_searches", "chat_usage_days",
+         "site_usage_days", "chat_logs"}
 SECRET = re.compile(r"sk-ant-|sk-or-|oc_sk|tvly-|AIza[0-9A-Za-z_\-]{20}|ghp_|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY")
 
 

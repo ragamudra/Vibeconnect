@@ -77,7 +77,13 @@ export interface ChatAnswer { question_type: string; mode: string;
 export interface AdminProfile extends PersonSummary {
   evidence: { unverified: number; verified: number; corrected: number; rejected: number };
   research_cost: ProfileCost | null;
-  chat: { questions: number; questions_today: number; usd: number; days: number; store: string };
+  chat: {
+    questions: number; questions_today: number; usd: number; days: number; store: string;
+    // store "synced": the published site's numbers, copied into the Mac's database (services/usage_sync.py)
+    visitors?: number | null; visitors_today?: number; fallbacks?: number; synced_at?: string | null;
+    sync_ok?: boolean; all_time?: { questions: number; usd: number; since: string | null };
+    daily?: { day: string; questions: number; visitors: number; fallbacks: number; usd: number }[];
+  };
   total_usd: number;
   last_job: { status: string; created_at: string; finished_at: string | null } | null;
 }

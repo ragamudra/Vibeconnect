@@ -62,6 +62,7 @@ export default function Chat() {
           </div>)}
         <div ref={end} />
       </div>
+      <p className="chat-notice small muted">Questions and answers are saved to improve this site. Please don't share personal information.</p>
       <form className="chat-input" onSubmit={submit}>
         {msgs.length > 0 && <button type="button" className="btn ghost sm" disabled={busy} title="Start a new conversation"
           onClick={() => { newChat(person.slug); input.current?.focus(); }}>New chat</button>}

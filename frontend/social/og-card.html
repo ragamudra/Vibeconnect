@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Source of public/og-image.png (1200x627 social preview). Re-render with:
+     .venv/bin/python backend/scripts/render_og_image.py -->
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1200px; height: 627px; overflow: hidden; }
+  body {
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    color: #e8eaf2;
+    background:
+      radial-gradient(900px 500px at 85% 20%, rgba(139, 124, 255, .28), transparent 60%),
+      radial-gradient(700px 420px at 10% 110%, rgba(61, 214, 198, .18), transparent 60%),
+      #0b0d14;
+    display: flex; align-items: center; padding: 0 80px; position: relative;
+  }
+  .text { width: 640px; position: relative; z-index: 2; }
+  .brand { display: flex; align-items: center; gap: 18px; font-size: 40px; font-weight: 600; letter-spacing: -.5px; }
+  .brand b { background: linear-gradient(90deg, #8b7cff, #3dd6c6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  h1 { margin-top: 34px; font-size: 54px; line-height: 1.12; font-weight: 700; letter-spacing: -1px; }
+  h1 em { font-style: normal; background: linear-gradient(90deg, #ff8fab, #8b7cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { margin-top: 24px; font-size: 25px; line-height: 1.4; color: #a3aac0; }
+  .graph { position: absolute; right: 40px; top: 50%; transform: translateY(-50%); z-index: 1; }
+  .url { position: absolute; left: 80px; bottom: 40px; font-size: 20px; color: #6f7690; letter-spacing: .3px; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <div class="brand">
+      <svg width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#151927"/><g stroke="#8b7cff" stroke-width="3"><line x1="20" y1="22" x2="44" y2="20"/><line x1="20" y1="22" x2="32" y2="44"/><line x1="44" y1="20" x2="32" y2="44"/></g><circle cx="20" cy="22" r="6" fill="#8b7cff"/><circle cx="44" cy="20" r="5" fill="#3dd6c6"/><circle cx="32" cy="44" r="7" fill="#ff8fab"/></svg>
+      <span>Vibe <b>Connect</b></span>
+    </div>
+    <h1>The public story behind a professional, <em>with the receipts.</em></h1>
+    <p>An evidence-backed knowledge graph of their work, ideas and connections. Every claim links to its source.</p>
+  </div>
+
+  <!-- decorative knowledge graph -->
+  <svg class="graph" width="470" height="470" viewBox="0 0 470 470">
+    <g stroke="#2c3350" stroke-width="2">
+      <line x1="235" y1="235" x2="110" y2="110"/><line x1="235" y1="235" x2="370" y2="95"/>
+      <line x1="235" y1="235" x2="405" y2="260"/><line x1="235" y1="235" x2="330" y2="395"/>
+      <line x1="235" y1="235" x2="120" y2="370"/><line x1="235" y1="235" x2="70" y2="240"/>
+      <line x1="110" y1="110" x2="70" y2="240"/><line x1="370" y1="95" x2="405" y2="260"/>
+      <line x1="330" y1="395" x2="120" y2="370"/><line x1="110" y1="110" x2="210" y2="45"/>
+      <line x1="370" y1="95" x2="210" y2="45"/><line x1="405" y1="260" x2="440" y2="380"/>
+    </g>
+    <g stroke="#8b7cff" stroke-width="2.5" opacity=".75">
+      <line x1="235" y1="235" x2="370" y2="95"/><line x1="235" y1="235" x2="120" y2="370"/>
+    </g>
+    <circle cx="235" cy="235" r="30" fill="#8b7cff"/>
+    <circle cx="235" cy="235" r="44" fill="none" stroke="#8b7cff" stroke-opacity=".35" stroke-width="2"/>
+    <circle cx="110" cy="110" r="14" fill="#3dd6c6"/>
+    <circle cx="370" cy="95" r="17" fill="#ff8fab"/>
+    <circle cx="405" cy="260" r="12" fill="#f5b942"/>
+    <circle cx="330" cy="395" r="15" fill="#5aa9ff"/>
+    <circle cx="120" cy="370" r="13" fill="#ff8fab"/>
+    <circle cx="70" cy="240" r="10" fill="#6ee7a8"/>
+    <circle cx="210" cy="45" r="9" fill="#5aa9ff"/>
+    <circle cx="440" cy="380" r="8" fill="#3dd6c6"/>
+  </svg>
+</body>
+</html>

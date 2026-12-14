@@ -29,8 +29,8 @@ class ChatTurn(BaseModel):
 
 
 class ChatIn(BaseModel):
-    """One question plus the last few turns of this conversation, kept by the browser (the server
-    stores no conversations)."""
+    """One question plus the last few turns of this conversation, kept by the browser. (Each question and
+    answer is also logged for the owner: see services/counters.py.)"""
     question: str = Field(min_length=2, max_length=1000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=6)
 

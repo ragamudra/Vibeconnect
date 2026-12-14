@@ -1,7 +1,7 @@
 """Admin-only endpoints: every profile with its costs, and the name variations used for research.
 
 All routes require ``X-Admin-Key`` (see services/access.py). Visitors never see costs."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..models import Evidence, Person, ResearchJob
-from ..services import counters
+from ..services import counters, usage_sync
 from ..services.access import current_user_id, load_person, require_admin
 from ..services.costs import total_cost
 from ..services.name_variants import clean_aliases, overview
@@ -36,10 +36,27 @@ def evidence_totals(db: Session, person_id: str) -> dict:
     return {k: rows.get(k, 0) for k in ("unverified", "verified", "corrected", "rejected")}
 
 
-def chat_stats(person_id: str) -> dict:
-    """Questions and estimated chat spend over the last 30 days, from the chat counters (Upstash when
-    configured, so the Mac's admin page shows the published site's numbers)."""
+def chat_stats(db: Session, person_id: str) -> dict:
+    """Chat numbers for the admin page: the published site's (copied into this database by usage_sync)
+    when the sync is configured, otherwise the counters of this machine."""
+    if usage_sync.configured():
+        return usage_sync.stats(db, person_id)
     return counters.usage(person_id)
+
+
+@router.post("/usage/sync")
+def sync_usage(db: Session = Depends(get_db)):
+    """Copy the published site's chat numbers into this database now."""
+    if not usage_sync.configured():
+        raise HTTPException(400, "Set USAGE_SYNC_URL and USAGE_SYNC_TOKEN (Upstash read-only token) in .env")
+    return usage_sync.sync(db)
+
+
+@router.get("/usage")
+def usage_overview(days: int = 30, db: Session = Depends(get_db)):
+    """Site visits, questions per session/visitor, and the latest questions with their answers."""
+    return usage_sync.overview(db, days=max(1, min(days, 90)))
+
 
 
 @router.get("/profiles")
@@ -50,7 +67,7 @@ def profiles(db: Session = Depends(get_db), user_id=Depends(current_user_id)):
                           .order_by(ResearchJob.created_at.desc())).all()
         payloads = [job_payload(j) for j in jobs]
         research = total_cost([x["cost"] for x in payloads]) if payloads else None
-        chat = chat_stats(p.id)
+        chat = chat_stats(db, p.id)
         last = payloads[0] if payloads else None
         out.append({**person_summary(db, p, user_id),
                     "evidence": evidence_totals(db, p.id),
