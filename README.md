@@ -213,11 +213,11 @@ Optional keys, all kept in `.env` only: `SEARCH_API_KEY` (Tavily), `YOUTUBE_API_
 
   It also downgrades "documented fact" to "reported claim" unless a person has verified the evidence. If the LLM fails or nothing passes, the answer falls back to retrieval.
 - **Without an LLM:** answers are composed from the graph, with opinions only from quoted statements, timelines that include dated statements, and verbatim source passages.
-- **No stored conversations.** The browser keeps the conversation (the last 3 turns go with each
-  question) and the server stores nothing a visitor says, on the Mac and on the published site alike. Only
-  counters are kept: questions per visitor per day (IP as a keyed hash, expires after 2 days), questions in
-  total per day, and per-profile questions and estimated spend (90 days) for the admin page. Logs never
-  contain the question text.
+- **Conversations and the question log.** The browser keeps the conversation (the last 3 turns go with each
+  question). Each question and its answer is also logged for the owner, together with the random browser
+  visitor and session ids, the time, the latency and the estimated cost. A notice above the chat box says so.
+  The log is kept 30 days in Upstash and then lives in the Mac's database. IPs are never stored (rate limits
+  use a keyed hash that expires after 2 days), and the server's logs never contain the question text.
 
 ## Admin panel and public access
 
@@ -274,12 +274,30 @@ else answers 404:
 |---|---|
 | GET | `/api/health`, `/api/meta`, `/api/identity/providers` |
 | GET | `/api/persons`, `/api/persons/{ref}`, `/{ref}/graph`, `/{ref}/entities/{id}`, `/{ref}/evidence`, `/{ref}/sources`, `/{ref}/claims` |
-| POST | `/api/persons/{ref}/chat` |
+| POST | `/api/persons/{ref}/chat`, `/api/visit` (page-view count, no body) |
 | GET | website pages and static files (anything outside `/api`) |
 
 Secrets on Vercel (project settings, never in the bundle): `ANTHROPIC_API_KEY`, and the Upstash
 `KV_REST_API_URL` / `KV_REST_API_TOKEN` added by Vercel's Upstash integration. Set a monthly spend limit
 on the Anthropic key in the Anthropic console.
+
+### Chat usage (observability)
+
+The published site keeps, in Upstash and never with an IP:
+- **Per profile per day (90 days):** questions, estimated spend, answers given without the model (`fb`) and
+  distinct visitors.
+- **Per day, site-wide (90 days):** page views (`POST /api/visit` from the website, not counted for admins,
+  capped per address), distinct visitors, sessions, and visitors and sessions that asked a question. A
+  visitor is the browser's random id; a session is a visit that ends after 30 idle minutes. Distinct counts
+  are sets of those random ids (Upstash's read-only token cannot run PFCOUNT, so no HyperLogLogs).
+- **The question/answer log (30 days),** one list per day.
+
+The Mac copies all of this into its own database (`chat_usage_days`, `site_usage_days` and `chat_logs`,
+never published) with the **read-only** Upstash token in `USAGE_SYNC_URL` / `USAGE_SYNC_TOKEN`. That
+happens on backend start, with "Sync now" in Admin, or with `.venv/bin/python backend/scripts/sync_usage.py`.
+The Admin **Usage** page shows visitors, sessions, page views and questions by day, questions per session and
+per visitor, and the searchable question log. Sync at least every 30 days to keep every logged question, and
+every 90 days to keep every count.
 
 ## Architecture
 

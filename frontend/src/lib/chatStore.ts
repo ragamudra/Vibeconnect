@@ -1,5 +1,6 @@
 /**
- * Chat conversations, kept in this browser only (the server stores nothing).
+ * Chat conversations as this browser shows them (the site also logs each question and answer, which
+ * visitors are told above the chat box; that log is separate from this).
  *
  * The request lives here, not in the Ask page, so an answer that arrives while the visitor is on
  * another tab (Overview, Graph...) is still saved and shown when they come back. Conversations are

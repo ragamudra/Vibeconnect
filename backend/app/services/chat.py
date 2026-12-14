@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -703,10 +705,21 @@ def clean_history(turns: list[dict] | None) -> list[dict]:
     return out
 
 
-def ask(db: Session, person: Person, question: str, history: list[dict] | None = None) -> dict:
-    """Answer one question. Nothing is written: memory comes from the browser, and only a question
-    count and the estimated spend are recorded (counters.record_usage)."""
+def ask(db: Session, person: Person, question: str, history: list[dict] | None = None,
+        visitor: str | None = None, session: str | None = None) -> dict:
+    """Answer one question. The database is not written: memory comes from the browser. The counters
+    (counters.record_usage) get the question count, its estimated spend, whether the model answered, the
+    browser's visitor/session ids, and the question and answer for the log (visitors are told above the
+    chat box). Never the IP."""
     from .counters import record_usage
+    t0 = time.monotonic()
     result = answer(db, person, question, history=clean_history(history))
-    record_usage(person.id, float(((result.get("cost") or {}).get("usd")) or 0))
+    usd = float(((result.get("cost") or {}).get("usd")) or 0)
+    entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "person_id": person.id,
+             "visitor": visitor, "session": session, "question": question,
+             "answer": "\n\n".join(f"[{s.get('kind')}] {s.get('text', '')}" for s in result.get("sections") or [])[:8000],
+             "question_type": result.get("question_type"), "mode": result.get("mode"), "usd": round(usd, 6),
+             "ms": int((time.monotonic() - t0) * 1000), "turn": len(history or []) + 1}
+    record_usage(person.id, usd, visitor=visitor, fallback=result.get("mode") != "llm", session=session,
+                 entry=entry)
     return public_payload(result)

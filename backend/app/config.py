@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Chat spend limits for visitors (admins are exempt): questions per visitor per day, and in total per day.
     chat_daily_limit: int = 20
     chat_global_daily_limit: int = 500
+    # Optional link back to the owner's website, shown in the top bar (e.g. "https://example.com/apps").
+    site_link_url: str = ""
+    site_link_label: str = ""
     # Published site (Vercel): the database is a read-only snapshot, only public read routes and chat
     # exist, admin keys are ignored. Never set on the Mac.
     read_only: bool = False
@@ -31,6 +34,10 @@ class Settings(BaseSettings):
     upstash_redis_rest_url: str = Field("", validation_alias=AliasChoices("UPSTASH_REDIS_REST_URL", "KV_REST_API_URL"))
     upstash_redis_rest_token: str = Field("", validation_alias=AliasChoices("UPSTASH_REDIS_REST_TOKEN",
                                                                           "KV_REST_API_TOKEN"))
+    # Mac only: copy the published site's daily chat numbers into the local database (scripts/sync_usage.py,
+    # also on backend start). Use Upstash's READ-ONLY token: the Mac can read the live counters, never change them.
+    usage_sync_url: str = ""
+    usage_sync_token: str = ""
 
     search_provider: str = "none"  # none | tavily | serper | brave
     search_api_key: str = ""
@@ -111,7 +118,8 @@ class Settings(BaseSettings):
     @field_validator("anthropic_api_key", "openai_api_key", "opencode_api_key", "embedding_api_key",
                      "openrouter_api_key",
                      "search_api_key", "youtube_api_key", "patent_ops_key", "patent_ops_secret",
-                     "upstash_redis_rest_url", "upstash_redis_rest_token")
+                     "upstash_redis_rest_url", "upstash_redis_rest_token",
+                     "usage_sync_url", "usage_sync_token")
     @classmethod
     def _strip_key(cls, v: str) -> str:
         # Pasted keys often carry a stray space/newline, which is an illegal HTTP header value.

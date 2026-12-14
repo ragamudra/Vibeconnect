@@ -222,3 +222,48 @@ class ResearchJob(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class ChatUsageDay(Base):
+    """The published site's chat numbers for one profile on one day (UTC), copied from the live counters
+    by services/usage_sync.py. Counts only: no questions, answers or visitor ids. Never published."""
+    __tablename__ = "chat_usage_days"
+    day: Mapped[str] = mapped_column(String(8), primary_key=True)          # YYYYMMDD
+    person_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    questions: Mapped[int] = mapped_column(default=0)
+    visitors: Mapped[int] = mapped_column(default=0)    # distinct visitors
+    fallbacks: Mapped[int] = mapped_column(default=0)   # answers given without the model (it failed or was down)
+    usd: Mapped[float] = mapped_column(Float, default=0.0)
+    synced_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class SiteUsageDay(Base):
+    """The published site's visits and chat activity for one day (UTC), copied by services/usage_sync.py."""
+    __tablename__ = "site_usage_days"
+    day: Mapped[str] = mapped_column(String(8), primary_key=True)
+    views: Mapped[int] = mapped_column(default=0)          # page views
+    visitors: Mapped[int] = mapped_column(default=0)       # distinct browsers
+    sessions: Mapped[int] = mapped_column(default=0)       # visits ending after 30 idle minutes
+    chat_visitors: Mapped[int] = mapped_column(default=0)  # visitors who asked at least one question
+    chat_sessions: Mapped[int] = mapped_column(default=0)  # sessions with at least one question
+    questions: Mapped[int] = mapped_column(default=0)
+    synced_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class ChatLog(Base):
+    """One question and its answer on the published site, copied from the live log (kept there 30 days).
+    Visitors are told above the chat box. ``visitor``/``session`` are random browser ids; never an IP."""
+    __tablename__ = "chat_logs"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)   # <day>:<position in that day's log>
+    day: Mapped[str] = mapped_column(String(8), index=True)
+    at: Mapped[str] = mapped_column(String(32), default="")
+    person_id: Mapped[str] = mapped_column(String(64), index=True, default="")
+    visitor: Mapped[str] = mapped_column(String(64), default="")
+    session: Mapped[str] = mapped_column(String(64), default="")
+    turn: Mapped[int] = mapped_column(default=1)
+    question: Mapped[str] = mapped_column(Text, default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    question_type: Mapped[str] = mapped_column(String(40), default="")
+    mode: Mapped[str] = mapped_column(String(20), default="")
+    usd: Mapped[float] = mapped_column(Float, default=0.0)
+    ms: Mapped[int] = mapped_column(default=0)

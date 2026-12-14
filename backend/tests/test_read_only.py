@@ -18,14 +18,15 @@ from conftest import DEMO
     ("GET", "/api/health"), ("GET", "/api/persons"), (f"GET", f"/api/persons/{DEMO}"),
     ("GET", f"/api/persons/{DEMO}/graph"), ("GET", f"/api/persons/{DEMO}/sources"),
     ("GET", f"/api/persons/{DEMO}/entities/abc"), ("POST", f"/api/persons/{DEMO}/chat"),
-    ("GET", "/"), ("GET", f"/p/{DEMO}/sources"), ("GET", "/assets/index.js"), ("HEAD", "/"),
+    ("POST", "/api/visit"), ("GET", "/"), ("GET", f"/p/{DEMO}/sources"), ("GET", "/assets/index.js"), ("HEAD", "/"),
 ])
 def test_public_routes_allowed(method, path):
     assert allowed(method, path)
 
 
 @pytest.mark.parametrize("method,path", [
-    ("GET", "/api/admin/profiles"), ("GET", "/api/admin/check"), ("PUT", f"/api/admin/persons/{DEMO}/aliases"),
+    ("GET", "/api/admin/profiles"), ("GET", "/api/admin/check"), ("GET", "/api/admin/usage"),
+    ("POST", "/api/admin/usage/sync"), ("GET", "/api/visit"), ("PUT", f"/api/admin/persons/{DEMO}/aliases"),
     ("POST", f"/api/persons/{DEMO}/research"), ("GET", f"/api/persons/{DEMO}/research/latest"),
     ("POST", f"/api/persons/{DEMO}/sources"), ("POST", f"/api/persons/{DEMO}/uploads"),
     ("PATCH", f"/api/persons/{DEMO}/visibility"), ("POST", f"/api/persons/{DEMO}/evidence/x/review"),
@@ -63,3 +64,18 @@ def test_admin_key_ignored_when_read_only(monkeypatch):
     assert key_is_valid("test-admin-key")
     monkeypatch.setattr(s, "read_only", True)
     assert not key_is_valid("test-admin-key")
+
+
+def test_site_link_is_optional_and_http_only(client, monkeypatch):
+    s = get_settings()
+    assert client.get("/api/meta").json()["site_link"] is None
+    monkeypatch.setattr(s, "site_link_url", "https://example.com/apps")
+    monkeypatch.setattr(s, "site_link_label", "Apps")
+    assert client.get("/api/meta").json()["site_link"] == {"url": "https://example.com/apps", "label": "Apps"}
+    monkeypatch.setattr(s, "site_link_url", "javascript:alert(1)")
+    assert client.get("/api/meta").json()["site_link"] is None
+
+
+def test_unknown_api_address_is_a_404_not_the_website(client):
+    r = client.get("/api/no-such-thing")
+    assert r.status_code == 404 and r.headers["content-type"].startswith("application/json")

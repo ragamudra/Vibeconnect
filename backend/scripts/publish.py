@@ -47,7 +47,7 @@ PyYAML==6.0.4
 # Settings copied from .env into the bundle's public.env: models and limits only, never keys.
 PUBLIC_SETTINGS = ["LLM_PROVIDER", "LLM_MODEL", "LLM_EFFORT", "CHAT_LLM_MODEL", "CHAT_LLM_EFFORT",
                    "ANTHROPIC_FALLBACKS", "EMBEDDING_PROVIDER", "EMBEDDING_MODEL",
-                   "CHAT_DAILY_LIMIT", "CHAT_GLOBAL_DAILY_LIMIT"]
+                   "CHAT_DAILY_LIMIT", "CHAT_GLOBAL_DAILY_LIMIT", "SITE_LINK_URL", "SITE_LINK_LABEL"]
 FIXED_SETTINGS = {"READ_ONLY": "true", "DATABASE_URL": "sqlite:///vibeconnect.db", "LLM_CACHE": "false",
                   "SEARCH_PROVIDER": "none", "OPEN_SIGNUP": "false", "ALLOW_DEMO_REVIEW": "false",
                   "SEED_DEMO": "false", "CORS_ORIGINS": ""}
@@ -181,8 +181,19 @@ def main() -> None:
 
     step(2, "website build")
     node_env = {**os.environ, "PATH": f"/usr/local/bin:/opt/homebrew/bin:{os.environ.get('PATH', '')}"}
+    # Absolute URLs in the social-share tags (og:url, og:image) need the public address.
+    site_url = env.get("PUBLIC_SITE_URL", "").strip().rstrip("/")
+    if not site_url.startswith("https://"):
+        raise SystemExit("Set PUBLIC_SITE_URL=https://... in .env (the live address, used in social-share tags).")
+    node_env["PUBLIC_SITE_URL"] = site_url
     run(["npm", "run", "build"], cwd=ROOT / "frontend", env=node_env)
     print(f"  frontend/dist: {dir_mb(ROOT / 'frontend' / 'dist'):.1f} MB")
+    html = (ROOT / "frontend" / "dist" / "index.html").read_text()
+    if "%SITE_URL%" in html or f'property="og:image" content="{site_url}/og-image.png"' not in html:
+        raise SystemExit("Social-share tags were not filled in the built index.html.")
+    if not (ROOT / "frontend" / "dist" / "og-image.png").exists():
+        raise SystemExit("frontend/public/og-image.png is missing (render it with render_og_image.py).")
+    print(f"  social tags: {site_url}/  ·  og-image.png 1200x627")
 
     step(3, "snapshot of Published profiles")
     out = run([py, str(BACKEND / "scripts" / "build_public_db.py")], cwd=ROOT)

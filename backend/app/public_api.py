@@ -20,6 +20,7 @@ PUBLIC_ROUTES: list[tuple[str, str]] = [
     ("GET", r"/api/persons/[^/]+/sources"),
     ("GET", r"/api/persons/[^/]+/claims"),
     ("POST", r"/api/persons/[^/]+/chat"),
+    ("POST", r"/api/visit"),
 ]
 _COMPILED = [(m, re.compile(rf"^{p}/?$")) for m, p in PUBLIC_ROUTES]
 _API = ("/api/", "/docs", "/redoc", "/openapi.json")
