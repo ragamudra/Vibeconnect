@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api } from "../lib/api";
 import { newChat, sendQuestion, useChat } from "../lib/chatStore";
 import type { AnswerSection, ChatAnswer } from "../lib/types";
 import { KindBadge, StatusBadge } from "../components/Badges";
@@ -16,15 +17,14 @@ export default function Chat() {
   const audit = new URLSearchParams(window.location.search).has("audit");
   const input = useRef<HTMLInputElement>(null);
 
-  const suggestions = [
-    `What talks, panels and lectures has ${first} given?`,
-    `Which books or publications has ${first} written?`,
-    `How many patents does ${first} have?`,
-    `What are ${first}'s views on the topics they speak about most?`,
-    `Argue like ${first}: is AI more hype than value for enterprises?`,
-    `How has ${first}'s career evolved?`,
-    `What are three plausible career moves for ${first}?`,
-  ];
+  // Suggested questions come from the server, which has their answers ready (instant, no model call).
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.get<{ questions: string[] }>(`/api/persons/${person.slug}/chat/starters`)
+      .then((r) => { if (live) setSuggestions(r.questions); }).catch(() => {});
+    return () => { live = false; };
+  }, [person.slug]);
 
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, busy]);
 
@@ -54,7 +54,7 @@ export default function Chat() {
           <div className="follow-ups">{last.answer!.follow_ups!.map((f) =>
             <button key={f} className="chip" onClick={() => send(f)}>{f}</button>)}</div>
         )}
-        {busy && <div className="bubble bot typing"><span /><span /><span /></div>}
+        {busy && last?.role === "user" && <div className="bubble bot typing"><span /><span /><span /></div>}
         {!busy && last?.role === "user" && (
           <div className="interrupted small muted">
             {err || "This answer was interrupted."}{" "}

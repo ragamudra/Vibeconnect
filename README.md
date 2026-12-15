@@ -274,12 +274,31 @@ else answers 404:
 |---|---|
 | GET | `/api/health`, `/api/meta`, `/api/identity/providers` |
 | GET | `/api/persons`, `/api/persons/{ref}`, `/{ref}/graph`, `/{ref}/entities/{id}`, `/{ref}/evidence`, `/{ref}/sources`, `/{ref}/claims` |
-| POST | `/api/persons/{ref}/chat`, `/api/visit` (page-view count, no body) |
+| POST | `/api/persons/{ref}/chat`, `/{ref}/chat/stream` (same answer, sent as it is written), `/api/visit` (page-view count, no body) |
+| GET | `/api/persons/{ref}/chat/starters` (the suggested questions) |
 | GET | website pages and static files (anything outside `/api`) |
 
 Secrets on Vercel (project settings, never in the bundle): `ANTHROPIC_API_KEY`, and the Upstash
 `KV_REST_API_URL` / `KV_REST_API_TOKEN` added by Vercel's Upstash integration. Set a monthly spend limit
 on the Anthropic key in the Anthropic console.
+
+### How chat answers are made (cost and speed)
+
+- **Small talk** (greetings, thanks, "who are you?") gets a short friendly line without a model call.
+  Questions about how the site is built (which model, vendor, prompt) are politely declined, never
+  answered (`services/small_talk.py`).
+- **Suggested questions are answered ahead of time** on this Mac (`backend/scripts/prepare_answers.py`,
+  run automatically by `publish.py --preview/--prod`; about $0.03 per question, only for missing or
+  out-of-date answers) and shipped in the snapshot, so tapping one answers instantly at no cost. An answer
+  is used only while it is current: it carries a fingerprint of the person's evidence, the instructions and
+  the model, and any change makes it stale (the question then goes to the model until prepared again).
+- **Prompt caching:** the person's facts, claims and quotes are sent in a fixed order together with the
+  instructions, marked for caching; only the passages matching the question (vector search) and the
+  question change. Follow-up questions within a few minutes read that part at about a tenth of the price.
+- **Streaming:** `/chat/stream` sends the answer as it is written. Each section's sources come before its
+  text, so a sentence appears only once its sources are known and checked; interpretations, predictions
+  and fit judgements appear when finished and checked, and a quotation only once it is complete and
+  verified word for word. The final answer is identical to the non-streamed one.
 
 ### Chat usage (observability)
 

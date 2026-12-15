@@ -153,7 +153,7 @@ def test_llm_chat_is_verified(client, fake_llm):
                 json={"url": "https://news.example/zara", "title": "Zara profile", "text": PAGE})
 
     def responder(system, user):
-        assert "EVIDENCE" in user and "[O1]" in user
+        assert "EVIDENCE" in system and "[O1]" in system   # the person's evidence rides with the instructions
         if "evaluation harnesses" in user.split("QUESTION:")[-1]:
             assert "[P1]" in user  # relevant verbatim passage retrieved for the opinion question
         if "plausible" in user:
@@ -413,12 +413,12 @@ def test_llm_chat_gets_claim_dates_and_hides_evidence_ids(client, fake_llm):
 
     def responder(system, user):
         seen["user"], seen["system"] = user, system
-        fid = next(line.split("]")[0][1:] for line in user.splitlines() if "Chief Data Officer" in line)
+        fid = next(line.split("]")[0][1:] for line in system.splitlines() if "Chief Data Officer" in line)
         return json.dumps({"sections": [{"kind": "reported_claim", "cite": [fid],
                                          "text": f"Most recently (2024) she is CDO at Ledgerly ({fid})."}]})
     fake_llm(responder)
     a = _ask(client, pid, "tl-chat", "Where does Zara work now?")
-    assert "Claim (2019): Head of Analytics" in seen["user"] and "Claim (2024): Chief Data Officer" in seen["user"]
+    assert "Claim (2019): Head of Analytics" in seen["system"] and "Claim (2024): Chief Data Officer" in seen["system"]
     assert "most recent dated" in seen["system"]
     assert a["mode"] == "llm" and a["sections"][0]["citations"]
     assert a["sections"][0]["text"] == "Most recently (2024) she is CDO at Ledgerly."

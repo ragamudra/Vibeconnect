@@ -42,12 +42,11 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: { "Content-Type": "application/json", "X-User-Id": userId(), "X-Session-Id": sessionId(), ...(adminKey() ? { "X-Admin-Key": adminKey() } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+const headers = () => ({ "Content-Type": "application/json", "X-User-Id": userId(), "X-Session-Id": sessionId(),
+  ...(adminKey() ? { "X-Admin-Key": adminKey() } : {}) });
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  const res = await fetch(path, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) });
   if (res.headers.get("X-Admin-Key-Invalid")) {   // stored key is wrong or locked out: forget it
     clearAdminKey();
     window.dispatchEvent(new Event("vc-admin"));
@@ -60,7 +59,32 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     } catch { /* ignore */ }
     throw new ApiError(res.status, msg);
   }
-  return res.json() as Promise<T>;
+  return res;
+}
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return (await send(method, path, body)).json() as Promise<T>;
+}
+
+/** POST and read the reply as it arrives: one JSON event per line (NDJSON). */
+export async function postStream(path: string, body: unknown, onEvent: (e: Record<string, unknown>) => void) {
+  const res = await send("POST", path, body);
+  if (!res.body) throw new ApiError(0, "Streaming is not supported by this browser.");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) onEvent(JSON.parse(line));
+    }
+    if (done) break;
+  }
+  if (buf.trim()) onEvent(JSON.parse(buf));
 }
 
 export const api = {

@@ -7,7 +7,9 @@
 Steps (any failure stops everything):
   1. tests             backend test suite must pass
   2. website           frontend production build
-  3. snapshot          fresh allowlisted database of Published profiles (build_public_db.py, with its checks)
+  3. snapshot          with --preview/--prod, first answers the suggested questions that have no current
+                       prepared answer (prepare_answers.py; costs a few cents, skip with --no-prepare); then a
+                       fresh allowlisted database of Published profiles (build_public_db.py, with its checks)
   4. bundle            build/vercel/: app code, snapshot, website, public.env (non-secret settings only),
                        pinned requirements. Nothing else from the repo or backend/data is copied.
   5. size              installs the pinned packages for Linux into a scratch folder and measures the real
@@ -168,6 +170,7 @@ def main() -> None:
     ap.add_argument("--preview", action="store_true")
     ap.add_argument("--prod", action="store_true")
     ap.add_argument("--skip-tests", action="store_true")
+    ap.add_argument("--no-prepare", action="store_true", help="do not prepare suggested-question answers")
     args = ap.parse_args()
     py = sys.executable
     env = read_env(ROOT / ".env")
@@ -196,9 +199,18 @@ def main() -> None:
     print(f"  social tags: {site_url}/  ·  og-image.png 1200x627")
 
     step(3, "snapshot of Published profiles")
+    if (args.preview or args.prod) and not args.no_prepare:
+        # Suggested questions answered ahead of time; only missing or out-of-date ones cost anything.
+        out = run([py, str(BACKEND / "scripts" / "prepare_answers.py"), "--json"], cwd=ROOT)
+        prep = json.loads(out)
+        print(f"  suggested-question answers: {prep['prepared']} prepared, {prep['already_current']} already "
+              f"current, cost ${prep['usd']:.2f}" + (f", {len(prep['failed'])} failed" if prep["failed"] else ""))
     out = run([py, str(BACKEND / "scripts" / "build_public_db.py")], cwd=ROOT)
     snap = json.loads(out)
     print(f"  {snap['profiles']} profile(s): " + ", ".join(f"{t} {n}" for t, n in snap["rows"].items()))
+    pa = snap["prepared_answers"]
+    print(f"  prepared answers shipped: {pa['ready']} of {pa['suggested_questions']} suggested questions"
+          + (f" ({pa['stale_removed']} out of date, removed)" if pa["stale_removed"] else ""))
 
     step(4, "bundle")
     public = build_bundle(env)

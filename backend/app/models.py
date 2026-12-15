@@ -267,3 +267,18 @@ class ChatLog(Base):
     mode: Mapped[str] = mapped_column(String(20), default="")
     usd: Mapped[float] = mapped_column(Float, default=0.0)
     ms: Mapped[int] = mapped_column(default=0)
+
+
+class PresetAnswer(Base):
+    """The answer to one of a profile's suggested questions, prepared on this Mac ahead of time so a visitor
+    who taps that suggestion gets it at once, without a model call. ``basis`` fingerprints what the answer
+    was built from (the person's evidence, the instructions, the model): when any of it changes the answer
+    is stale and is prepared again (services/presets.py)."""
+    __tablename__ = "preset_answers"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)    # <person id>:<question fingerprint>
+    person_id: Mapped[str] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)                        # the visitor-facing answer, as JSON
+    basis: Mapped[str] = mapped_column(String(64))
+    usd: Mapped[float] = mapped_column(Float, default=0.0)           # what preparing it cost (not published)
+    generated_at: Mapped[datetime] = mapped_column(default=utcnow)

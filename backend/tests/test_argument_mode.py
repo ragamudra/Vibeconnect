@@ -75,11 +75,13 @@ def test_uncited_argument_inherits_the_positions_sources(client, fake_llm):
     db.close()
 
 
-def test_chat_context_includes_talk_titles_and_question_relevant_links(client, fake_llm):
-    seen = {}
+def test_chat_evidence_is_fixed_and_sent_with_the_cached_instructions(client, fake_llm):
+    """Talk titles reach the model, and the person's evidence is the same text for every question (so the
+    API can cache it with the instructions); only the passages and the question change."""
+    seen = []
 
     def responder(system, user):
-        seen["user"] = user
+        seen.append((system, user))
         return json.dumps({"sections": [{"kind": "notice", "text": "ok", "cite": []}]})
     fake_llm(responder)
     db, person = _person()
@@ -88,11 +90,26 @@ def test_chat_context_includes_talk_titles_and_question_relevant_links(client, f
     if r is not None:
         r.label = "Forecasting with Sparse Data"
         db.commit()
-        chat.answer(db, person, "What talks has she given?")
-        assert 'with the talk "Forecasting with Sparse Data"' in seen["user"]
-        first_fact = seen["user"].split("EVIDENCE\n", 1)[1].splitlines()[0]
-        assert "spoke at" in first_fact     # question-relevant links come first
+    chat.answer(db, person, "What talks has she given?")
+    chat.answer(db, person, "Where has she worked?")
+    systems = {sy for sy, _ in seen}
+    assert len(systems) == 1                       # identical for both questions (and both attempts)
+    system = systems.pop()
+    assert "EVIDENCE" in system and "EVIDENCE" not in seen[0][1]
+    if r is not None:
+        assert 'with the talk "Forecasting with Sparse Data"' in system
+    assert "QUESTION: What talks has she given?" in seen[0][1]
     db.close()
+
+
+def test_claude_receives_instructions_and_evidence_as_cached_blocks():
+    from app.providers.llm import AnthropicProvider, system_for
+    p = AnthropicProvider("k", "claude-sonnet-5-5")
+    body = p.payload(["INSTRUCTIONS", "EVIDENCE"], [{"role": "user", "content": "q"}], 100)
+    assert [b["text"] for b in body["system"]] == ["INSTRUCTIONS", "EVIDENCE"]
+    assert "cache_control" not in body["system"][0] and body["system"][1]["cache_control"] == {"type": "ephemeral"}
+    assert p.payload("ONE", [], 10)["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert system_for(object(), ["A", "B"]) == "A\n\nB"          # providers taking one string
 
 
 def test_visitors_never_see_running_costs(client, fake_llm):
