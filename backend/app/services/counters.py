@@ -228,7 +228,7 @@ def record_visit(addr: str, visitor: str | None, session: str | None) -> bool:
 def record_usage(person_id: str, usd: float, visitor: str | None = None, fallback: bool = False,
                  session: str | None = None, entry: dict | None = None) -> None:
     """One answered question. ``visitor``/``session`` are the browser's ids (None for admins: not counted as
-    a visitor); ``fallback`` marks an answer given without the model; ``entry`` is the question and answer
+    a visitor); ``fallback`` marks a reply where the model failed and a plain summary was shown instead; ``entry`` is the question and answer
     for the log."""
     d = today()
     items = [(f"vc:u:{d}:{person_id}:q", 1, USAGE_TTL), (f"vc:u:{d}:{person_id}:usd", usd, USAGE_TTL)]

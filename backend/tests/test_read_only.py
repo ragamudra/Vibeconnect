@@ -18,6 +18,7 @@ from conftest import DEMO
     ("GET", "/api/health"), ("GET", "/api/persons"), (f"GET", f"/api/persons/{DEMO}"),
     ("GET", f"/api/persons/{DEMO}/graph"), ("GET", f"/api/persons/{DEMO}/sources"),
     ("GET", f"/api/persons/{DEMO}/entities/abc"), ("POST", f"/api/persons/{DEMO}/chat"),
+    ("POST", f"/api/persons/{DEMO}/chat/stream"), ("GET", f"/api/persons/{DEMO}/chat/starters"),
     ("POST", "/api/visit"), ("GET", "/"), ("GET", f"/p/{DEMO}/sources"), ("GET", "/assets/index.js"), ("HEAD", "/"),
 ])
 def test_public_routes_allowed(method, path):
@@ -31,7 +32,8 @@ def test_public_routes_allowed(method, path):
     ("POST", f"/api/persons/{DEMO}/sources"), ("POST", f"/api/persons/{DEMO}/uploads"),
     ("PATCH", f"/api/persons/{DEMO}/visibility"), ("POST", f"/api/persons/{DEMO}/evidence/x/review"),
     ("POST", "/api/identity/search"), ("POST", "/api/identity/confirm"),
-    ("GET", f"/api/persons/{DEMO}/chat/history"), ("GET", "/docs"), ("GET", "/openapi.json"),
+    ("GET", f"/api/persons/{DEMO}/chat/history"),
+    ("GET", f"/api/persons/{DEMO}/chat/stream"), ("POST", f"/api/persons/{DEMO}/chat/starters"), ("GET", "/docs"), ("GET", "/openapi.json"),
     ("DELETE", f"/api/persons/{DEMO}"), ("POST", "/"), ("GET", "/api/unknown"),
 ])
 def test_everything_else_is_hidden(method, path):

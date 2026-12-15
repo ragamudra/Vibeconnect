@@ -3,7 +3,7 @@
 Nothing is copied wholesale and then deleted. A new file gets the app's schema, and only these rows
 and columns are inserted, for profiles marked Published (public_demo):
 
-  persons, sources, entities, relationships, claims, evidence, source_chunks
+  persons, sources, entities, relationships, claims, evidence, source_chunks, preset_answers
 
 Every other table (users, conversations, messages, research_jobs, identity_searches) exists but is
 empty. Columns not needed publicly are written as blanks (see BLANK). The script refuses to run if the
@@ -47,15 +47,17 @@ COPY: dict[str, list[str]] = {
     "evidence": ["id", "person_id", "source_id", "subject_type", "subject_id", "excerpt", "excerpt_is_verbatim",
                  "confidence", "status", "created_at"],
     "source_chunks": ["id", "person_id", "source_id", "ordinal", "text", "embedding", "embedding_model"],
+    "preset_answers": ["id", "person_id", "question", "answer", "basis", "generated_at"],
 }
 # table -> columns written as a fixed blank (needed by the schema, not by visitors)
 BLANK: dict[str, dict[str, object]] = {
     "persons": {"owner_user_id": None},                       # who created it
     "sources": {"content": "", "fetch_error": ""},            # full page text (chat uses passages); errors
     "evidence": {"reviewer_note": "", "reviewed_by": None, "reviewed_at": None},   # admin review trail
+    "preset_answers": {"usd": 0.0},                           # what preparing it cost
 }
 # order matters for foreign keys
-ORDER = ["persons", "sources", "entities", "relationships", "claims", "evidence", "source_chunks"]
+ORDER = ["persons", "sources", "entities", "relationships", "claims", "evidence", "source_chunks", "preset_answers"]
 # tables that exist in the published file but are always empty
 EMPTY = {"users", "conversations", "messages", "research_jobs", "identity_searches", "chat_usage_days",
          "site_usage_days", "chat_logs"}
@@ -78,6 +80,30 @@ def check_schema() -> None:
             raise SnapshotError(f"{name}: columns not classified for publishing: {sorted(cols - classified)}")
         if classified - cols:
             raise SnapshotError(f"{name}: allowlist names missing columns: {sorted(classified - cols)}")
+
+
+def keep_current_presets(path: Path) -> dict:
+    """Prepared answers are kept only if they are current for THIS snapshot (the fingerprint the live site will
+    compute); a stale one is removed, so the site sends that question to the model instead."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from app.models import Person, PresetAnswer
+    from app.services import presets
+    eng = create_engine(f"sqlite:///{path}")
+    ready = dropped = total = 0
+    with Session(eng) as db:
+        for person in db.scalars(select(Person)).all():
+            current = presets.basis(db, person)
+            total += len(presets.STARTERS)
+            for row in db.scalars(select(PresetAnswer).where(PresetAnswer.person_id == person.id)).all():
+                if row.basis == current:
+                    ready += 1
+                else:
+                    db.delete(row)
+                    dropped += 1
+        db.commit()
+    eng.dispose()
+    return {"ready": ready, "suggested_questions": total, "stale_removed": dropped}
 
 
 def build(src_path: Path, out_path: Path) -> dict:
@@ -116,6 +142,7 @@ def build(src_path: Path, out_path: Path) -> dict:
             out.executemany(sql, [tuple(r) + tuple(blanks.values()) for r in rows])
             counts[table] = len(rows)
     src.close()
+    prepared = keep_current_presets(tmp)
 
     # --- checks -------------------------------------------------------------------------------------
     problems = []
@@ -151,7 +178,7 @@ def build(src_path: Path, out_path: Path) -> dict:
     for side in ("-wal", "-shm", "-journal"):
         if Path(f"{out_path}{side}").exists():
             raise SnapshotError(f"unexpected {side} file next to the snapshot")
-    return {"profiles": len(published), "rows": counts, "empty_tables": sorted(EMPTY),
+    return {"profiles": len(published), "rows": counts, "prepared_answers": prepared, "empty_tables": sorted(EMPTY),
             "blanked": {t: sorted(b) for t, b in BLANK.items()}, "bytes": out_path.stat().st_size}
 
 

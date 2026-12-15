@@ -42,6 +42,19 @@ class LLMProvider:
     def complete(self, system: str, messages: list[dict], max_tokens: int = 1024) -> str:
         raise LLMUnavailable("No LLM provider configured (set LLM_PROVIDER and its API key).")
 
+    def stream(self, system, messages: list[dict], max_tokens: int = 1024, json_schema: dict | None = None):
+        """Providers without streaming give the whole reply as one piece."""
+        extra = {"json_schema": json_schema} if json_schema and getattr(self, "supports_json_schema", False) else {}
+        yield self.complete(system, messages, max_tokens=max_tokens, **extra)
+
+
+def system_for(llm: "LLMProvider", system):
+    """Chat sends its instructions as blocks (for prompt caching); providers that take one string get them
+    joined."""
+    if isinstance(system, str) or getattr(llm, "supports_system_blocks", False):
+        return system
+    return "\n\n".join(system)
+
 
 class LLMRequestError(RuntimeError):
     pass
@@ -56,6 +69,7 @@ class AnthropicProvider(LLMProvider):
     refusal fallback (set ANTHROPIC_FALLBACKS="" to turn it off).
     """
     name = "anthropic"
+    supports_system_blocks = True  # system may be a list of blocks (see payload: prompt caching)
     supports_json_schema = True  # structured outputs (output_config.format)
     api_url = "https://api.anthropic.com/v1/messages"
     api_version = "2026-10-21"
@@ -85,8 +99,13 @@ class AnthropicProvider(LLMProvider):
         # The system prompt (instructions + ontology vocabulary) is identical on every extraction
         # call, so it is marked for prompt caching: later calls read it at ~10% of the input price.
         # Below the model's minimum cacheable length the API simply does not cache it.
+        # A list of blocks (chat: instructions, then the person's evidence) is cached as one prefix:
+        # the breakpoint on the last block covers everything before it.
+        blocks = [system] if isinstance(system, str) else list(system)
         body = {"model": self.model,
-                "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                "system": [{"type": "text", "text": t, **({"cache_control": {"type": "ephemeral"}}
+                                                           if i == len(blocks) - 1 else {})}
+                           for i, t in enumerate(blocks)],
                 "messages": messages, "max_tokens": max_tokens + self.thinking_headroom}
         output_config = {}
         if self.effort:
@@ -131,6 +150,58 @@ class AnthropicProvider(LLMProvider):
         if not text and stop == "max_tokens":
             raise LLMRequestError("anthropic: output budget exhausted before an answer (raise max_tokens)")
         return text
+
+
+    def stream(self, system, messages, max_tokens=1024, json_schema: dict | None = None):
+        """Yield the reply's text as it is written (server-sent events). Usage is recorded at the end,
+        exactly as ``complete`` does. A schema the API rejects falls back to one non-streamed reply."""
+        if not self.available:
+            yield super().complete(system, messages, max_tokens)
+            return
+        body = {**self.payload(system, messages, max_tokens, json_schema), "stream": True}
+        usage: dict = {}
+        stop = None
+        try:
+            with httpx.stream("POST", self.api_url, timeout=self.timeout, headers=self.headers(), json=body) as r:
+                if r.status_code == 400 and json_schema:
+                    r.read()
+                    log.warning("anthropic rejected the output schema, retrying without it: %s", r.text[:300])
+                    self.schema_fallbacks = getattr(self, "schema_fallbacks", 0) + 1
+                    yield self.complete(system, messages, max_tokens)
+                    return
+                if r.status_code >= 400:
+                    r.read()
+                    try:
+                        err = r.json().get("error", {})
+                        msg = f"{err.get('type', '')}: {err.get('message', '')}"
+                    except ValueError:
+                        msg = r.text[:200]
+                    raise LLMRequestError(f"anthropic HTTP {r.status_code}: {msg[:300]}")
+                for line in r.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        ev = json.loads(line[5:].strip())
+                    except ValueError:
+                        continue
+                    t = ev.get("type")
+                    if t == "message_start":
+                        usage.update((ev.get("message") or {}).get("usage") or {})
+                    elif t == "content_block_delta" and (ev.get("delta") or {}).get("type") == "text_delta":
+                        yield ev["delta"].get("text", "")
+                    elif t == "message_delta":
+                        usage.update({k: v for k, v in (ev.get("usage") or {}).items() if v is not None})
+                        stop = (ev.get("delta") or {}).get("stop_reason") or stop
+                    elif t == "error":
+                        raise LLMRequestError(f"anthropic stream error: {(ev.get('error') or {}).get('type', '')}")
+        except httpx.HTTPError as e:
+            raise LLMRequestError(f"anthropic request failed: {type(e).__name__}") from e
+        finally:
+            if usage:
+                self.last_usage = usage
+                self._record_usage(usage)
+        if stop == "refusal":
+            raise LLMRequestError("anthropic: request declined (refusal)")
 
 
 class OpenAIProvider(LLMProvider):
@@ -289,6 +360,7 @@ def complete_json(llm: "LLMProvider", system: str, user: str, max_tokens: int = 
     With ``json_schema`` and a provider that supports structured outputs, the reply is
     constrained to the schema (so the repair retry should never be needed)."""
     extra = {"json_schema": json_schema} if json_schema and getattr(llm, "supports_json_schema", False) else {}
+    system = system_for(llm, system)
     reply = llm.complete(system, [{"role": "user", "content": user}], max_tokens=max_tokens, **extra)
     try:
         return parse_json(reply)
